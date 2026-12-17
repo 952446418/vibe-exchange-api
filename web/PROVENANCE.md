@@ -13,7 +13,8 @@
 
 1. `scripts/sync-contract.mjs`：契约来源从「外部仓库的 `src/contract.ts`」改为本仓 `contracts/openapi.json`。
 2. 新增 `.env.example`，写明 `VITE_BROWSER_DEMO` 与 `VIBE_API_ORIGIN`。
-3. 其余视觉、交互、路由代码**保持原样**，未做改动。
+3. `src/api/browser-demo.ts`：`market()` 假数据补一个 `phase: "voting"`（后端 `Market` 有 `phase` 字段，演示模式要对齐类型）。
+4. 其余视觉、交互、路由代码**保持原样**，未做改动。
 
 ## 为什么不再同步
 
