@@ -233,6 +233,22 @@ class IdempotencyRow(Base):
     __table_args__ = (Index("ix_idempotency_created", "created_at"),)
 
 
+class RankSnapshotRow(Base):
+    """每日 12:00 榜单快照。
+
+    `day` 用北京时间日期做主键：两个 worker 会在同一分钟都尝试打快照，
+    靠主键冲突让后到的那个直接读已有结果，不靠锁也不靠 leader 选举。
+    `payload` 存完整结算口径（含票数），公开页永远拿不到这张表的数据。
+    """
+
+    __tablename__ = "event_rank_snapshots"
+
+    day: Mapped[str] = mapped_column(String(10), primary_key=True)
+    taken_at: Mapped[str] = mapped_column(String(40))
+    phase: Mapped[str] = mapped_column(String(16))
+    payload: Mapped[dict] = mapped_column(JSON)
+
+
 __all__ = [
     "AuditRow",
     "DeviceBindingRow",
@@ -241,6 +257,7 @@ __all__ = [
     "HoldingRow",
     "IdempotencyRow",
     "InvestmentRow",
+    "RankSnapshotRow",
     "ReviewRow",
     "ShareClaimRow",
     "ShareIntentRow",

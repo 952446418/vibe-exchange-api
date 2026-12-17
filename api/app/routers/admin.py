@@ -6,13 +6,17 @@
 
 from __future__ import annotations
 
+import csv
+import io
 import uuid
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, Response
 
 from app.config import phase_at, runtime_flags
 from app.deps import API_PREFIX, ERROR_RESPONSES, AdminDep, require_event
 from app.domain.clock import iso, now
+from app.domain.settlement import split_amount
+from app.domain.snapshot import take_snapshot as take_snapshot_now
 from app.errors import not_found
 from app.models import AuditRecord
 from app.schemas import (
@@ -25,6 +29,9 @@ from app.schemas import (
     ExcludeInvestmentRequest,
     ModerationRequest,
     ModerationResult,
+    RankSnapshotMeta,
+    RankSnapshotPage,
+    RankSnapshotTaken,
     RiskPage,
     RiskRow,
     Settlement,
@@ -159,6 +166,169 @@ def patch_event(payload: EventPatchRequest, admin: AdminDep, ctx: CtxDep) -> Env
 def preview_settlement(admin: AdminDep, ctx: CtxDep) -> Envelope[Settlement]:
     limiter.hit("admin", account_id=admin.accountId, ip_hash=ctx.ipHash)
     return Envelope(data=current_settlement())
+
+
+@router.get(
+    "/admin/settlement/export",
+    summary="结算名单导出（CSV，奖金列按总池换算）",
+    response_class=Response,
+)
+def export_settlement(
+    admin: AdminDep,
+    ctx: CtxDep,
+    totalPool: float | None = Query(
+        default=None, ge=0, description="奖金总额（元）；不传则金额列留空，只出比例"
+    ),
+) -> Response:
+    """导出发奖名单。
+
+    为什么是 CSV 而不是 xlsx：这一步只是把名单交给财务/运营，CSV 用 Excel 双击就能开，
+    不需要为了一个导出把 openpyxl 塞进镜像。金额列在奖金总额未定时留空，
+    定下来之后带 `?totalPool=100000` 重导一次即可，比例口径不变。
+    """
+    limiter.hit("admin", account_id=admin.accountId, ip_hash=ctx.ipHash)
+    settlement = current_settlement()
+    works = store.work_map()
+    accounts = store.account_map()
+
+    def _amount(share: float) -> str:
+        return "" if totalPool is None else f"{split_amount(share, totalPool):.2f}"
+
+    buffer = io.StringIO()
+    writer = csv.writer(buffer)
+    writer.writerow(
+        [
+            "类型",
+            "名次",
+            "作品编号",
+            "作品名",
+            "获奖人/投资人",
+            "uid",
+            "占总奖金池",
+            "金额(元)",
+        ]
+    )
+    for award in settlement.creators:
+        work = works.get(award.workId)
+        creator = accounts.get(work.authorId) if work else None
+        writer.writerow(
+            [
+                "创作者",
+                award.rank,
+                work.number if work else "",
+                work.title if work else "",
+                creator.nickname if creator else (work.author if work else ""),
+                work.authorId if work else "",
+                f"{award.share:.0%}",
+                _amount(award.share),
+            ]
+        )
+    for rank, award in enumerate(
+        sorted(settlement.investors, key=lambda row: -row.share), start=1
+    ):
+        account = accounts.get(award.accountId)
+        hits = "; ".join(
+            f"{works[hit.workId].number if hit.workId in works else hit.workId}"
+            f"×{hit.amount}"
+            for hit in award.hits
+        )
+        writer.writerow(
+            [
+                "投资人",
+                rank,
+                "",
+                hits,
+                account.nickname if account else "",
+                award.accountId,
+                f"{award.share:.0%}",
+                _amount(award.share),
+            ]
+        )
+    # 汇总行方便财务核对总和是不是 100%
+    writer.writerow(
+        [
+            "合计",
+            "",
+            "",
+            "",
+            "",
+            "",
+            f"{settlement.creatorTotal + settlement.investorTotal:.0%}",
+            "" if totalPool is None else f"{totalPool:.2f}",
+        ]
+    )
+
+    _audit(
+        ctx,
+        admin,
+        action="settlement.export",
+        detail=f"创作者 {len(settlement.creators)} 行 / 投资人 {len(settlement.investors)} 行"
+        + (f" / 总池 {totalPool} 元" if totalPool is not None else " / 只出比例"),
+    )
+    filename = f"vibe-2026-settlement-{iso(now())[:10]}.csv"
+    # BOM 是为了 Excel 直接认出 UTF-8，不然中文全变问号
+    body = "\ufeff" + buffer.getvalue()
+    return Response(
+        content=body,
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+@router.get(
+    "/admin/snapshots",
+    response_model=Envelope[RankSnapshotPage],
+    summary="每日 12:00 榜单快照（索引）",
+)
+def list_snapshots(
+    admin: AdminDep,
+    ctx: CtxDep,
+    limit: int = Query(default=30, ge=1, le=90),
+) -> Envelope[RankSnapshotPage]:
+    limiter.hit("admin", account_id=admin.accountId, ip_hash=ctx.ipHash)
+    rows = store.list_rank_snapshots(limit=limit)
+    return Envelope(
+        data=RankSnapshotPage(
+            items=[
+                RankSnapshotMeta(
+                    day=row["day"], takenAt=row["takenAt"], phase=row["phase"]
+                )
+                for row in rows
+            ],
+            total=len(rows),
+        )
+    )
+
+
+@router.post(
+    "/admin/snapshots",
+    response_model=Envelope[RankSnapshotTaken],
+    summary="手动打一张榜单快照（演练/补打用）",
+)
+def take_snapshot(
+    admin: AdminDep,
+    ctx: CtxDep,
+    day: str | None = Query(default=None, description="补打某天，格式 2026-12-28；不传则按今天"),
+) -> Envelope[RankSnapshotTaken]:
+    limiter.hit("admin", account_id=admin.accountId, ip_hash=ctx.ipHash)
+    payload = take_snapshot_now(day=day)
+    _audit(
+        ctx,
+        admin,
+        action="snapshot.take",
+        target=payload.get("day"),
+        detail=f"phase={payload.get('phase')} 作品={payload.get('listed')} 参与人={payload.get('participants')}",
+    )
+    return Envelope(
+        data=RankSnapshotTaken(
+            day=payload["day"],
+            takenAt=payload["takenAt"],
+            phase=payload["phase"],
+            listed=payload.get("listed", 0),
+            participants=payload.get("participants", 0),
+            works=len(payload.get("works", [])),
+        )
+    )
 
 
 @router.get("/admin/audit", response_model=Envelope[AuditPage], summary="审计流水")

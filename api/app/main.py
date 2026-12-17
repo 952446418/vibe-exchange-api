@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
 import time
+from contextlib import asynccontextmanager, suppress
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
@@ -14,8 +16,10 @@ from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app import __version__
+from app.cache import cache
 from app.config import event_config, phase_at
 from app.domain.clock import iso, now
+from app.domain.snapshot import snapshot_enabled, snapshot_loop
 from app.errors import ApiError
 from app.routers import all_routers
 from app.routers.uploads import MEDIA_DIR
@@ -77,6 +81,9 @@ OPERATION_IDS: dict[tuple[str, str], str] = {
     ("POST", "/api/v1/events/{eventId}/admin/reviews/{reviewId}"): "reviewRisk",
     ("PATCH", "/api/v1/events/{eventId}/admin/event"): "configure",
     ("GET", "/api/v1/events/{eventId}/admin/settlement"): "settlement",
+    ("GET", "/api/v1/events/{eventId}/admin/settlement/export"): "exportSettlement",
+    ("GET", "/api/v1/events/{eventId}/admin/snapshots"): "listSnapshots",
+    ("POST", "/api/v1/events/{eventId}/admin/snapshots"): "takeSnapshot",
     ("POST", "/api/v1/events/{eventId}/uploads"): "uploadAsset",
 }
 
@@ -85,6 +92,24 @@ def operation_id_for(route) -> str:
     methods = sorted(route.methods or [])
     method = methods[0] if methods else "GET"
     return OPERATION_IDS.get((method, route.path)) or f"{method.lower()}_{route.name}"
+
+
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    """常驻任务：每日 12:00 榜单快照。
+
+    `VIBE_SNAPSHOT_ENABLED=0` 可关（单测里关掉，避免测试环境起后台循环）。
+    """
+    task: asyncio.Task | None = None
+    if snapshot_enabled():
+        task = asyncio.create_task(snapshot_loop(), name="vibe-snapshot")
+    try:
+        yield
+    finally:
+        if task is not None:
+            task.cancel()
+            with suppress(asyncio.CancelledError):
+                await task
 
 
 def create_app() -> FastAPI:
@@ -125,6 +150,7 @@ def create_app() -> FastAPI:
         docs_url="/docs",
         redoc_url=None,
         generate_unique_id_function=operation_id_for,
+        lifespan=lifespan,
     )
 
     origins = [
@@ -209,8 +235,21 @@ def create_app() -> FastAPI:
             )
         return response
 
-    # —— 访问日志 ——
+    # —— 写操作自动失效大盘/榜单缓存 ——
 
+    @app.middleware("http")
+    async def revalidate_cache(request: Request, call_next):
+        """任何成功的非 GET 请求都让 60 秒缓存整批失效。
+
+        比在每个路由里手写 `cache.bump()` 靠谱：新增写接口不用记得加，
+        而且一个请求改了多张表也只需要失效一次。
+        """
+        response = await call_next(request)
+        if request.method not in {"GET", "HEAD", "OPTIONS"} and response.status_code < 400:
+            cache.bump()
+        return response
+
+    # —— 访问日志 ——
     @app.middleware("http")
     async def access_log(request: Request, call_next):
         started = time.perf_counter()

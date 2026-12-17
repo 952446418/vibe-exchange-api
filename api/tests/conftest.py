@@ -18,6 +18,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 os.environ.setdefault("VIBE_STORE", "sql")
 os.environ.setdefault("DATABASE_URL", "sqlite+pysqlite:///:memory:")
+# 单测不要起后台快照循环：快照逻辑单独按函数测，不靠定时器
+os.environ.setdefault("VIBE_SNAPSHOT_ENABLED", "0")
 
 from app.config import runtime_flags  # noqa: E402
 from app.domain.clock import set_clock  # noqa: E402

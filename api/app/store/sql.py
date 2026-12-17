@@ -29,6 +29,7 @@ from app.db.tables import (
     HoldingRow,
     IdempotencyRow,
     InvestmentRow,
+    RankSnapshotRow,
     ReviewRow,
     ShareClaimRow,
     ShareIntentRow,
@@ -1051,3 +1052,39 @@ class SqlStore:
         with db_session() as s:
             result = s.execute(delete(IdempotencyRow).where(IdempotencyRow.created_at < stamp))
             return int(result.rowcount or 0)
+
+    # —— 榜单快照（每日 12:00）——
+
+    def save_rank_snapshot(
+        self, day: str, phase: str, payload: dict[str, Any], taken_at: str | None = None
+    ) -> dict[str, Any]:
+        """写快照；当天已有就原样返回，保证多 worker 并发下只留第一份。"""
+        stamp = taken_at or _now()
+        with db_session() as s:
+            existing = s.get(RankSnapshotRow, day)
+            if existing is not None:
+                return dict(existing.payload)
+            s.add(
+                RankSnapshotRow(day=day, taken_at=stamp, phase=phase, payload=dict(payload))
+            )
+        return dict(payload)
+
+    def get_rank_snapshot(self, day: str) -> dict[str, Any] | None:
+        with db_session() as s:
+            row = s.get(RankSnapshotRow, day)
+            return None if row is None else dict(row.payload)
+
+    def list_rank_snapshots(self, limit: int = 30) -> list[dict[str, Any]]:
+        with db_session() as s:
+            rows = s.scalars(
+                select(RankSnapshotRow).order_by(RankSnapshotRow.day.desc()).limit(limit)
+            ).all()
+            return [
+                {
+                    "day": row.day,
+                    "takenAt": row.taken_at,
+                    "phase": row.phase,
+                    "payload": dict(row.payload),
+                }
+                for row in rows
+            ]

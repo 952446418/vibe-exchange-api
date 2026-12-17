@@ -133,6 +133,33 @@ npm run check
 - 限流按动作分类，超限 `429` + `Retry-After`；多 worker 用 `RATE_LIMIT_BACKEND=redis`（compose 已配）
 - 后台每个改状态的写操作都进 `GET /admin/audit`
 
+## 运营工具：榜单快照、大盘缓存、发奖名单
+
+活动结束后要能「复盘 + 发奖 + 兜底」，这三件都在仓库里：
+
+| 能力 | 实现 | 说明 |
+| --- | --- | --- |
+| 每日 12:00 榜单快照 | `api/app/domain/snapshot.py` + `event_rank_snapshots` | 服务内 30 秒轮询，投票期/锁仓期一旦过 12:00 就打当天一份；`day` 是主键，多 worker 并发也只落一份 |
+| 大厅/榜单 60 秒缓存 | `api/app/cache.py` | 只缓存 `/market`、`/rankings` 这类公开数据；任何成功写请求自动失效，缓存里的 `asOf`/`phase` 每次重打，不会给出旧时间 |
+| 发奖名单导出 | `GET /admin/settlement/export` | CSV 带 BOM 可用 Excel 直开；不给 `?totalPool=` 就只出占比（金额列空），给了才按池子折算金额并带合计 |
+
+后台配套三个接口：`GET /admin/snapshots`（历史索引）、`POST /admin/snapshots?day=YYYY-MM-DD`（漏打手动补）、`GET /admin/settlement/export?totalPool=100000`（发奖清单）。三者都记审计（`snapshot.take`、`settlement.export`）。
+
+| 环境变量 | 默认 | 作用 |
+| --- | --- | --- |
+| `VIBE_SNAPSHOT_ENABLED` | `1` | 关掉后不启后台快照任务（单测里关） |
+| `VIBE_SNAPSHOT_HOUR` / `VIBE_SNAPSHOT_MINUTE` | `12` / `0` | 快照时刻（北京时间） |
+| `VIBE_CACHE_SECONDS` | `60` | 公开数据缓存秒数，置 `0` 关闭 |
+
+上线前的全链路演练：
+
+```bash
+scripts/drill.sh                                        # 投票期：开号→投票→重复投被拦→分享发钞→榜单
+VIBE_CLOCK=2026-12-29T13:00:00+08:00 scripts/drill.sh   # 锁仓期：榜单隐藏但仍可投新票
+```
+
+它自己起一个临时 SQLite 实例（`var/drill.db`，跑完不清理服务器数据），打的是真实 HTTP，所以验的是路由、鉴权、限流、账面一致性，不是函数返回值。
+
 ## 端口与路径
 
 | 项 | 值 |

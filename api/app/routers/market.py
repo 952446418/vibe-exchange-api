@@ -6,6 +6,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query
 
+from app.cache import cache
 from app.config import phase_at, rankings_hidden_at, runtime_flags
 from app.deps import API_PREFIX, ERROR_RESPONSES, require_event
 from app.domain.clock import iso, now
@@ -34,16 +35,20 @@ BoardName = Annotated[str, Query(description="榜单类型：main / investors / 
 @router.get("/market", response_model=Envelope[Market], summary="大盘")
 def get_market() -> Envelope[Market]:
     current = now()
-    listed = store.count_works(status="listed")
-    return Envelope(
-        data=Market(
-            listed=listed,
+
+    def build() -> Market:
+        return Market(
+            listed=store.count_works(status="listed"),
             headline=runtime_flags.headline,
             asOf=iso(current),
             categories=categories,
             phase=phase_at(current),
         )
-    )
+
+    # 大屏轮询打得很密，60 秒缓存 + 写操作 bump，够用又不会打爆库
+    data = cache.get_or_build("market", build)
+    # asOf / phase 是「此刻」的事实，不能跟着缓存一起变旧
+    return Envelope(data=data.model_copy(update={"asOf": iso(current), "phase": phase_at(current)}))
 
 
 @router.get("/feed", response_model=Envelope[Feed], summary="近期注资 · 最新 50 条")
@@ -73,65 +78,66 @@ def get_rankings(board: BoardName = "main") -> Envelope[Rankings]:
             data=Rankings(asOf=iso(current), hidden=True, board=board, items=[], investors=[], reviews=[])
         )
 
-    works = [
-        (work, store.votes_for(work.workId))
-        for work in store.list_works()
-        if work.status == "listed"
-    ]
-    ranked = sorted(
-        ((work, votes) for work, votes in works if votes > 0),
-        key=lambda pair: (-pair[1], pair[0].workId),
-    )[:20]
-    items = [
-        RankedRow(
-            rank=index + 1,
-            workId=work.workId,
-            number=work.number,
-            title=work.title,
-            category=work.category,
-            author=work.author,
-            votes=None,  # 公开页不显示票数与金额
-        )
-        for index, (work, _votes) in enumerate(ranked)
-    ]
+    def build() -> Rankings:
+        works = [
+            (work, store.votes_for(work.workId))
+            for work in store.list_works()
+            if work.status == "listed"
+        ]
+        ranked = sorted(
+            ((work, votes) for work, votes in works if votes > 0),
+            key=lambda pair: (-pair[1], pair[0].workId),
+        )[:20]
+        items = [
+            RankedRow(
+                rank=index + 1,
+                workId=work.workId,
+                number=work.number,
+                title=work.title,
+                category=work.category,
+                author=work.author,
+                votes=None,  # 公开页不显示票数与金额
+            )
+            for index, (work, _votes) in enumerate(ranked)
+        ]
 
-    reviews = [
-        RankingReview(
-            workId=row.workId,
-            title=row.title,
-            number=row.number,
-            nickname=row.nickname,
-            avatarUrl=row.avatarUrl,
-            comment=row.comment,
-            createdAt=row.createdAt,
-        )
-        for row in (
-            review_row(rec, store.work_map(), store.account_map())
-            for rec in store.list_reviews(status="published")
-            if rec.status == "published"
-        )
-    ][:10]
+        reviews = [
+            RankingReview(
+                workId=row.workId,
+                title=row.title,
+                number=row.number,
+                nickname=row.nickname,
+                avatarUrl=row.avatarUrl,
+                comment=row.comment,
+                createdAt=row.createdAt,
+            )
+            for row in (
+                review_row(rec, store.work_map(), store.account_map())
+                for rec in store.list_reviews(status="published")
+                if rec.status == "published"
+            )
+        ][:10]
 
-    investors = [
-        InvestorRow(
-            rank=0,
-            nickname=account.nickname,
-            avatarUrl=account.avatarUrl,
-            score=store.distinct_holdings(account.accountId),
-            accountId=account.accountId,
-            investedWorks=store.distinct_holdings(account.accountId),
-            balance=None,
-        )
-        for account in store.list_accounts()
-    ]
-    investors = [row for row in investors if (row.score or 0) > 0]
-    investors.sort(key=lambda row: -(row.score or 0))
-    investors = [
-        row.model_copy(update={"rank": index + 1}) for index, row in enumerate(investors[:20])
-    ]
+        investors = [
+            InvestorRow(
+                rank=0,
+                nickname=account.nickname,
+                avatarUrl=account.avatarUrl,
+                score=store.distinct_holdings(account.accountId),
+                accountId=account.accountId,
+                investedWorks=store.distinct_holdings(account.accountId),
+                balance=None,
+            )
+            for account in store.list_accounts()
+        ]
+        investors = [row for row in investors if (row.score or 0) > 0]
+        investors.sort(key=lambda row: -(row.score or 0))
+        investors = [
+            row.model_copy(update={"rank": index + 1})
+            for index, row in enumerate(investors[:20])
+        ]
 
-    return Envelope(
-        data=Rankings(
+        return Rankings(
             asOf=iso(current),
             hidden=False,
             board=board,
@@ -139,4 +145,6 @@ def get_rankings(board: BoardName = "main") -> Envelope[Rankings]:
             investors=investors,
             reviews=reviews,
         )
-    )
+
+    data = cache.get_or_build(f"rankings:{board}", build)
+    return Envelope(data=data.model_copy(update={"asOf": iso(current)}))

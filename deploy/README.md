@@ -95,6 +95,29 @@ ssh volc-belp 'cd /srv/vibe-exchange && docker compose up -d --build && docker c
 
 只改后端时 `docker compose up -d --build api`；只改前端 `docker compose up -d --build web`。
 
+新增表（如 `event_rank_snapshots`）不用手工建：`prestart` 每次起来都跑 `create_all`，幂等补建。
+但 `prestart` 是独立服务，`up -d --build api` 之外记得带上它：
+
+```bash
+ssh volc-belp 'cd /srv/vibe-exchange && docker compose up -d --build prestart api'
+```
+
+快照任务随 api 启动，看它有没有干活：
+
+```bash
+ssh volc-belp 'cd /srv/vibe-exchange && docker compose logs api | grep -i snapshot'
+ssh volc-belp 'cd /srv/vibe-exchange && docker compose exec -T db psql -U vibe -d vibe -c "select day, phase, taken_at from event_rank_snapshots order by day desc limit 5"'
+```
+
+两个 worker 各跑一个循环，但 `day` 是主键、写入口幂等，最终只会有一份；查库看到两个不同 `taken_at` 才算异常。
+
+发奖名单在后台直接下，给不给池子决定出不出金额：
+
+```bash
+curl -s -OJ 'http://172.17.0.1:4321/api/v1/events/vibe-2026/admin/settlement/export?totalPool=1000000' \
+  -H "Authorization: Bearer <admin token>"
+```
+
 ## 备份与恢复
 
 ```bash

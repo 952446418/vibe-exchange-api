@@ -59,6 +59,8 @@ class Store:
         self.identities: dict[tuple[str, str], UserIdentityRecord] = {}
         self.user_events: list[UserEventRecord] = []
         self.idempotency: dict[str, object] = {}
+        # 日期 → 当日 12:00 快照（内存实现只用于演示，重启即丢）
+        self.rank_snapshots: dict[str, dict] = {}
         self._seed()
 
     def _seed(self) -> None:
@@ -567,6 +569,29 @@ class Store:
 
     def purge_idempotency(self, keep_hours: int = 48) -> int:
         return 0
+
+    # —— 榜单快照（每日 12:00）——
+
+    def save_rank_snapshot(
+        self, day: str, phase: str, payload: dict, taken_at: str | None = None
+    ) -> dict:
+        if day in self.rank_snapshots:
+            return self.rank_snapshots[day]["payload"]
+        self.rank_snapshots[day] = {
+            "day": day,
+            "takenAt": taken_at or iso(now()),
+            "phase": phase,
+            "payload": dict(payload),
+        }
+        return self.rank_snapshots[day]["payload"]
+
+    def get_rank_snapshot(self, day: str) -> dict | None:
+        row = self.rank_snapshots.get(day)
+        return None if row is None else row["payload"]
+
+    def list_rank_snapshots(self, limit: int = 30) -> list[dict]:
+        rows = sorted(self.rank_snapshots.values(), key=lambda row: row["day"], reverse=True)
+        return rows[:limit]
 
     # —— 序列化 ——
 

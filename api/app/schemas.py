@@ -459,6 +459,28 @@ class WorkReport(BaseModel):
 # —— 后台 ——
 
 
+class RankSnapshotMeta(BaseModel):
+    """快照索引：只回哪一天、什么时候打的、当时什么阶段。"""
+
+    day: str
+    takenAt: str
+    phase: str
+
+
+class RankSnapshotPage(BaseModel):
+    items: list[RankSnapshotMeta]
+    total: int
+
+
+class RankSnapshotTaken(BaseModel):
+    day: str
+    takenAt: str
+    phase: str
+    listed: int
+    participants: int
+    works: int
+
+
 class AdminReviewQueue(BaseModel):
     works: list[WorkAdmin] = Field(default_factory=list)
     reviews: list[ReviewRow] = Field(default_factory=list)
