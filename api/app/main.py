@@ -104,6 +104,19 @@ def create_app() -> FastAPI:
     if warning:
         logger.warning("⚠️  %s", warning)
 
+    # 启动时把「真正在用的底座」喊出来：出问题第一眼看日志就知道连的哪个库、限流是不是 Redis
+    from app.security.ratelimit import limiter as _limiter
+    from app.store import store as _store
+
+    logger.info(
+        "底座：存储=%s（%s）限流=%s env=%s phase=%s",
+        type(_store._impl).__name__,  # noqa: SLF001
+        os.getenv("DATABASE_URL", "").split("@")[-1] or "无 DATABASE_URL",
+        getattr(_limiter, "backend", "?"),
+        os.getenv("VIBE_ENV", "dev"),
+        phase_at(now()),
+    )
+
     app = FastAPI(
         title="2026 Vibe 年度小赏 · 活动后端",
         version=__version__,

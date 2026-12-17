@@ -9,6 +9,7 @@ x-logging: &logging
     max-size: "10m"
     max-file: "3"
 
+# 构建源：国内机器在 .env 里设 PIP_INDEX_URL / NPM_REGISTRY 走镜像，默认官方源
 x-db-url: &db-url postgresql+psycopg://${POSTGRES_USER:?POSTGRES_USER 未设置}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD 未设置}@db:5432/${POSTGRES_DB:?POSTGRES_DB 未设置}
 
 services:
@@ -21,7 +22,9 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
       TZ: Asia/Shanghai
     volumes:
-      - pgdata:/var/lib/postgresql/data
+      # postgres:18 起数据目录在 /var/lib/postgresql/18/docker，卷必须挂在上一级，
+      # 否则官方镜像会判定「卷里已有旧格式数据」直接拒绝启动
+      - pgdata:/var/lib/postgresql
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
       interval: 5s
@@ -40,7 +43,10 @@ services:
 
   # 一次性任务：建表 + 空库灌种子。跑成功退出，api 才启动
   prestart:
-    build: ./api
+    build:
+      context: ./api
+      args:
+        PIP_INDEX_URL: ${PIP_INDEX_URL:-https://pypi.org/simple}
     command: ["python", "scripts/prestart.py"]
     env_file: [.env]
     environment:
@@ -53,7 +59,10 @@ services:
     logging: *logging
 
   api:
-    build: ./api
+    build:
+      context: ./api
+      args:
+        PIP_INDEX_URL: ${PIP_INDEX_URL:-https://pypi.org/simple}
     restart: unless-stopped
     env_file: [.env]
     environment:
@@ -83,7 +92,10 @@ services:
     logging: *logging
 
   web:
-    build: ./web
+    build:
+      context: ./web
+      args:
+        NPM_REGISTRY: ${NPM_REGISTRY:-https://registry.npmjs.org}
     restart: unless-stopped
     depends_on:
       api:

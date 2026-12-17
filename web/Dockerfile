@@ -2,8 +2,11 @@
 FROM node:24-alpine AS build
 
 WORKDIR /app
+
+# 默认官方源；国内机器传 --build-arg NPM_REGISTRY=https://registry.npmmirror.com
+ARG NPM_REGISTRY=https://registry.npmjs.org
 COPY package.json package-lock.json ./
-RUN npm ci
+RUN npm ci --registry="${NPM_REGISTRY}"
 
 COPY . .
 # base 是 /vibe/（对齐官网把活动页挂在 linkgen.cc/vibe/ 的用法）
