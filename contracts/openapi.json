@@ -5204,7 +5204,7 @@
           "后台"
         ],
         "summary": "结算名单导出（CSV，奖金列按总池换算）",
-        "description": "导出发奖名单。\n\n为什么是 CSV 而不是 xlsx：这一步只是把名单交给财务/运营，CSV 用 Excel 双击就能开，\n不需要为了一个导出把 openpyxl 塞进镜像。金额列在奖金总额未定时留空，\n定下来之后带 `?totalPool=100000` 重导一次即可，比例口径不变。",
+        "description": "导出发奖名单。\n\n为什么是 CSV 而不是 xlsx：这一步只是把名单交给财务/运营，CSV 用 Excel 双击就能开，\n不需要为了一个导出把 openpyxl 塞进镜像。金额列在奖金总额未定时留空，\n总池优先取本次请求带的 `?totalPool=`，没带就用后台「奖池与分配」里配的值；\n两处都没有（=0）时金额列留空，只出比例。",
         "operationId": "exportSettlement",
         "security": [
           {
@@ -5237,10 +5237,10 @@
                   "type": "null"
                 }
               ],
-              "description": "奖金总额（元）；不传则金额列留空，只出比例",
+              "description": "奖金总额（元）；不传则用后台配好的总池，后台也没定就只出比例",
               "title": "Totalpool"
             },
-            "description": "奖金总额（元）；不传则金额列留空，只出比例"
+            "description": "奖金总额（元）；不传则用后台配好的总池，后台也没定就只出比例"
           },
           {
             "name": "X-Device-Id",
@@ -6621,6 +6621,264 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Envelope_RiskRow_"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "参数或业务规则不通过",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未登录或登录态失效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "无权限",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "资源不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "状态冲突（重复投票、锁仓、已收盘等）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "参数结构不合法（已统一包装，不使用默认 422）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "操作过于频繁，按 Retry-After 退避",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/events/{eventId}/admin/awards/config": {
+      "get": {
+        "tags": [
+          "后台"
+        ],
+        "summary": "奖池与分配口径（总池金额 / 两池占比 / Top5 权重）",
+        "operationId": "get_read_awards_config",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "eventId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": "活动 id，vibe-2026",
+              "title": "Eventid"
+            },
+            "description": "活动 id，vibe-2026"
+          },
+          {
+            "name": "X-Device-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Device-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope_AwardsConfigOut_"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "参数或业务规则不通过",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未登录或登录态失效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "无权限",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "资源不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "状态冲突（重复投票、锁仓、已收盘等）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "参数结构不合法（已统一包装，不使用默认 422）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "操作过于频繁，按 Retry-After 退避",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "后台"
+        ],
+        "summary": "改奖池与分配口径（结算预览与导出立即生效）",
+        "operationId": "patch_patch_awards_config",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "eventId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": "活动 id，vibe-2026",
+              "title": "Eventid"
+            },
+            "description": "活动 id，vibe-2026"
+          },
+          {
+            "name": "X-Device-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Device-Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AwardsConfigPatch"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope_AwardsConfigOut_"
                 }
               }
             }
@@ -8369,6 +8627,126 @@
         ],
         "title": "Awards"
       },
+      "AwardsConfigOut": {
+        "properties": {
+          "totalPool": {
+            "type": "number",
+            "title": "Totalpool",
+            "description": "奖金总额（元）；0 表示还没定，只出比例不换算金额"
+          },
+          "creatorPoolShare": {
+            "type": "number",
+            "title": "Creatorpoolshare",
+            "description": "创作者池占总池比例，投资人池自动拿剩下的"
+          },
+          "creatorWeights": {
+            "items": {
+              "type": "number"
+            },
+            "type": "array",
+            "title": "Creatorweights",
+            "description": "创作者 Top1–5 相对权重，按总和归一化"
+          },
+          "investorWeights": {
+            "items": {
+              "type": "number"
+            },
+            "type": "array",
+            "title": "Investorweights",
+            "description": "投资人 Top1–5 相对权重，按总和归一化"
+          },
+          "overridden": {
+            "type": "boolean",
+            "title": "Overridden",
+            "description": "是否有后台覆盖"
+          },
+          "defaults": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Defaults",
+            "description": "代码里的默认口径，便于一键回滚对比"
+          }
+        },
+        "type": "object",
+        "required": [
+          "totalPool",
+          "creatorPoolShare",
+          "creatorWeights",
+          "investorWeights",
+          "overridden",
+          "defaults"
+        ],
+        "title": "AwardsConfigOut",
+        "description": "奖池与分配口径：后台可配，结算预览与导出都用这一份。"
+      },
+      "AwardsConfigPatch": {
+        "properties": {
+          "totalPool": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Totalpool"
+          },
+          "creatorPoolShare": {
+            "anyOf": [
+              {
+                "type": "number",
+                "exclusiveMaximum": 1.0,
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Creatorpoolshare"
+          },
+          "creatorWeights": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "number"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Creatorweights",
+            "description": "5 个非负权重"
+          },
+          "investorWeights": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "number"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Investorweights",
+            "description": "5 个非负权重"
+          },
+          "reset": {
+            "type": "boolean",
+            "title": "Reset",
+            "description": "为 true 时清掉覆盖，回落到默认口径",
+            "default": false
+          }
+        },
+        "type": "object",
+        "title": "AwardsConfigPatch",
+        "description": "只提交要改的字段；reset=true 全部回落默认。"
+      },
       "BindRequest": {
         "properties": {
           "ticket": {
@@ -8739,6 +9117,22 @@
           "data"
         ],
         "title": "Envelope[AwardGrantRecord]"
+      },
+      "Envelope_AwardsConfigOut_": {
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/AwardsConfigOut"
+          },
+          "requestId": {
+            "type": "string",
+            "title": "Requestid"
+          }
+        },
+        "type": "object",
+        "required": [
+          "data"
+        ],
+        "title": "Envelope[AwardsConfigOut]"
       },
       "Envelope_Awards_": {
         "properties": {

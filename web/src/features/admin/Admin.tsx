@@ -1018,6 +1018,63 @@ function Ops() {
 }
 
 function Settle() {
+  const awards = useLoad<{
+    totalPool: number;
+    creatorPoolShare: number;
+    creatorWeights: number[];
+    investorWeights: number[];
+    overridden: boolean;
+    defaults: Record<string, unknown>;
+  }>("/admin/awards/config");
+  const [awardForm, setAwardForm] = useState<{
+    totalPool: string;
+    creatorPoolShare: string;
+    creatorWeights: string[];
+    investorWeights: string[];
+  } | null>(null);
+  const [awardNote, setAwardNote] = useState("");
+
+  // 第一次读到配置时铺进表单，之后用户改的输入不被覆盖
+  useEffect(() => {
+    if (!awards.data || awardForm) return;
+    setAwardForm({
+      totalPool: String(awards.data.totalPool || ""),
+      creatorPoolShare: String(Math.round(awards.data.creatorPoolShare * 1000) / 10),
+      creatorWeights: awards.data.creatorWeights.map((w) => String(w)),
+      investorWeights: awards.data.investorWeights.map((w) => String(w)),
+    });
+  }, [awards.data, awardForm]);
+
+  async function saveAwards(reset = false) {
+    try {
+      if (reset) {
+        await call("/admin/awards/config", {
+          method: "PATCH",
+          body: JSON.stringify({ reset: true }),
+        });
+        setAwardForm(null);
+        awards.reload();
+        setAwardNote("已回滚到默认口径");
+        return;
+      }
+      if (!awardForm) return;
+      const share = Number(awardForm.creatorPoolShare) / 100;
+      await call("/admin/awards/config", {
+        method: "PATCH",
+        body: JSON.stringify({
+          totalPool: Number(awardForm.totalPool || 0),
+          creatorPoolShare: share,
+          creatorWeights: awardForm.creatorWeights.map(Number),
+          investorWeights: awardForm.investorWeights.map(Number),
+        }),
+      });
+      awards.reload();
+      setAwardNote("已保存，结算预览和导出立即用新口径");
+    } catch (e) {
+      setAwardNote(e instanceof Error ? e.message : "保存失败");
+    }
+  }
+
   const settlement = useLoad<{
     ranked: { workId: string; votes: number }[];
     creators: { workId: string; rank: number; share: number }[];
@@ -1065,6 +1122,78 @@ function Settle() {
   return (
     <Sect>
       {note && <p className={styles.note}>{note}</p>}
+      <h2>奖池与分配</h2>
+      <p className={styles.hint}>
+        总池金额填 0 表示还没定，结算与导出只出比例。名次权重是相对值，按各自总和归一化：
+        默认 25/15/12/10/8 加起来等于创作者池 70%，所以改池子占比不用连带改这五个数。
+      </p>
+      {awardForm && (
+        <>
+          <div className={styles.row}>
+            <input
+              value={awardForm.totalPool}
+              onChange={(e) => setAwardForm({ ...awardForm, totalPool: e.target.value })}
+              placeholder="奖金总额（元），0 = 未定"
+              inputMode="decimal"
+            />
+            <label>
+              创作者池占总池{" "}
+              <input
+                value={awardForm.creatorPoolShare}
+                onChange={(e) =>
+                  setAwardForm({ ...awardForm, creatorPoolShare: e.target.value })
+                }
+                inputMode="decimal"
+                style={{ width: "4em" }}
+              />{" "}
+              %
+            </label>
+          </div>
+          <div className={styles.row}>
+            <span>创作者 Top1–5 权重</span>
+            {awardForm.creatorWeights.map((w, i) => (
+              <input
+                key={`cw-${i}`}
+                value={w}
+                onChange={(e) => {
+                  const next = [...awardForm.creatorWeights];
+                  next[i] = e.target.value;
+                  setAwardForm({ ...awardForm, creatorWeights: next });
+                }}
+                inputMode="decimal"
+                style={{ width: "4em" }}
+              />
+            ))}
+          </div>
+          <div className={styles.row}>
+            <span>投资人 Top1–5 权重</span>
+            {awardForm.investorWeights.map((w, i) => (
+              <input
+                key={`iw-${i}`}
+                value={w}
+                onChange={(e) => {
+                  const next = [...awardForm.investorWeights];
+                  next[i] = e.target.value;
+                  setAwardForm({ ...awardForm, investorWeights: next });
+                }}
+                inputMode="decimal"
+                style={{ width: "4em" }}
+              />
+            ))}
+          </div>
+          <div className={styles.row}>
+            <button className="btn" onClick={() => void saveAwards()}>
+              保存奖池口径
+            </button>
+            <button className="btn alt" onClick={() => void saveAwards(true)}>
+              回滚默认
+            </button>
+            {awards.data?.overridden && <small>（当前为后台覆盖值）</small>}
+          </div>
+          {awardNote && <p className={styles.note}>{awardNote}</p>}
+        </>
+      )}
+
       <h2>结算预览</h2>
       {!settlement.data ? (
         <p className={styles.hint}>{settlement.error || "加载中…"}</p>

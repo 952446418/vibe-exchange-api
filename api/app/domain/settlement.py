@@ -1,11 +1,13 @@
-"""收盘结算口径（12.14 会议结论）。
+"""收盘结算口径（12.14 会议结论，2026-12-18 起改为后台可配）。
 
-    创作者池 = 总池 70%，Top1–5 权重 25 / 15 / 12 / 10 / 8 (%)
-    投资人池 = 总池 30%，Top1–5 名次子池 40 / 30 / 15 / 10 / 5 (%)
+    创作者池 = 总池的 creatorPoolShare（默认 70%），Top1–5 相对权重 25 / 15 / 12 / 10 / 8
+    投资人池 = 总池剩下的部分（默认 30%），Top1–5 相对权重 40 / 30 / 15 / 10 / 5
     子池内按「个人对该作品的有效票数」占比分配
 
-注意 25+15+12+10+8 = 70：这五个数本身就是占总奖金池的百分比，不要再乘 0.7。
-奖金总额与发放方式还没定，所以本模块只输出比例，不出现金额。
+权重是**相对值**、按各自总和归一化：默认 25+15+12+10+8=70 恰好等于创作者池占比，
+所以归一化后仍然一个名次 25%，改池子占比时不用连带改五个数。
+配置来自 `domain/awards.py`（后台可改），这里只做计算，不读环境变量。
+奖金总额定没定都不影响比例；金额只在导出时用 `split_amount` 换算。
 """
 
 from __future__ import annotations
@@ -20,10 +22,32 @@ from app.schemas import (
     SettlementRanked,
 )
 
+# 兜底默认值：只有拿不到配置（比如单测直接调计算函数）时才用到
 CREATOR_WEIGHTS: tuple[float, ...] = (0.25, 0.15, 0.12, 0.10, 0.08)
 INVESTOR_WEIGHTS: tuple[float, ...] = (0.40, 0.30, 0.15, 0.10, 0.05)
 CREATOR_POOL_SHARE = 0.7
 INVESTOR_POOL_SHARE = 0.3
+
+
+@dataclass(frozen=True, slots=True)
+class AwardSplit:
+    """某一套结算口径：两池每个名次各占总池多少。"""
+
+    creator: tuple[float, ...]
+    investor: tuple[float, ...]
+
+    @classmethod
+    def configured(cls) -> "AwardSplit":
+        from app.domain import awards
+
+        creator, investor = awards.pool_shares()
+        return cls(creator=tuple(creator), investor=tuple(investor))
+
+    @classmethod
+    def legacy_default(cls) -> "AwardSplit":
+        return cls(creator=CREATOR_WEIGHTS, investor=tuple(
+            INVESTOR_POOL_SHARE * w for w in INVESTOR_WEIGHTS
+        ))
 
 
 @dataclass(frozen=True, slots=True)
@@ -46,7 +70,11 @@ class SettlementInput:
     holdings: list[HoldingRow]
 
 
-def compute_settlement(payload: SettlementInput) -> Settlement:
+def compute_settlement(
+    payload: SettlementInput, split: AwardSplit | None = None
+) -> Settlement:
+    """split 不传就按后台当前配置算；单测可直接注入固定口径。"""
+    split = split or AwardSplit.configured()
     # 同分规则未定：暂按「票数降序、workId 升序」稳定排序，上线前需产品确认
     ordered = sorted(
         (w for w in payload.works if w.votes > 0),
@@ -62,16 +90,14 @@ def compute_settlement(payload: SettlementInput) -> Settlement:
             workId=row.workId,
             rank=index + 1,
             votes=row.votes,
-            share=CREATOR_WEIGHTS[index] if index < len(CREATOR_WEIGHTS) else 0.0,
+            share=round6(split.creator[index]) if index < len(split.creator) else 0.0,
         )
         for index, row in enumerate(ordered)
     ]
 
     investors: dict[str, InvestorAward] = {}
     for index, row in enumerate(ordered):
-        sub_pool = INVESTOR_POOL_SHARE * (
-            INVESTOR_WEIGHTS[index] if index < len(INVESTOR_WEIGHTS) else 0.0
-        )
+        sub_pool = split.investor[index] if index < len(split.investor) else 0.0
         rows = [h for h in payload.holdings if h.workId == row.workId and h.amount > 0]
         total_amount = sum(h.amount for h in rows)
         if total_amount <= 0:

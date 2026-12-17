@@ -672,7 +672,8 @@ export interface paths {
          *
          *     为什么是 CSV 而不是 xlsx：这一步只是把名单交给财务/运营，CSV 用 Excel 双击就能开，
          *     不需要为了一个导出把 openpyxl 塞进镜像。金额列在奖金总额未定时留空，
-         *     定下来之后带 `?totalPool=100000` 重导一次即可，比例口径不变。
+         *     总池优先取本次请求带的 `?totalPool=`，没带就用后台「奖池与分配」里配的值；
+         *     两处都没有（=0）时金额列留空，只出比例。
          */
         get: operations["exportSettlement"];
         put?: never;
@@ -832,6 +833,24 @@ export interface paths {
         options?: never;
         head?: never;
         patch?: never;
+        trace?: never;
+    };
+    "/api/v1/events/{eventId}/admin/awards/config": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 奖池与分配口径（总池金额 / 两池占比 / Top5 权重） */
+        get: operations["get_read_awards_config"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** 改奖池与分配口径（结算预览与导出立即生效） */
+        patch: operations["patch_patch_awards_config"];
         trace?: never;
     };
     "/api/v1/events/{eventId}/admin/params": {
@@ -1161,6 +1180,70 @@ export interface components {
             /** Items */
             items: components["schemas"]["AwardItem"][];
         };
+        /**
+         * AwardsConfigOut
+         * @description 奖池与分配口径：后台可配，结算预览与导出都用这一份。
+         */
+        AwardsConfigOut: {
+            /**
+             * Totalpool
+             * @description 奖金总额（元）；0 表示还没定，只出比例不换算金额
+             */
+            totalPool: number;
+            /**
+             * Creatorpoolshare
+             * @description 创作者池占总池比例，投资人池自动拿剩下的
+             */
+            creatorPoolShare: number;
+            /**
+             * Creatorweights
+             * @description 创作者 Top1–5 相对权重，按总和归一化
+             */
+            creatorWeights: number[];
+            /**
+             * Investorweights
+             * @description 投资人 Top1–5 相对权重，按总和归一化
+             */
+            investorWeights: number[];
+            /**
+             * Overridden
+             * @description 是否有后台覆盖
+             */
+            overridden: boolean;
+            /**
+             * Defaults
+             * @description 代码里的默认口径，便于一键回滚对比
+             */
+            defaults: {
+                [key: string]: unknown;
+            };
+        };
+        /**
+         * AwardsConfigPatch
+         * @description 只提交要改的字段；reset=true 全部回落默认。
+         */
+        AwardsConfigPatch: {
+            /** Totalpool */
+            totalPool?: number | null;
+            /** Creatorpoolshare */
+            creatorPoolShare?: number | null;
+            /**
+             * Creatorweights
+             * @description 5 个非负权重
+             */
+            creatorWeights?: number[] | null;
+            /**
+             * Investorweights
+             * @description 5 个非负权重
+             */
+            investorWeights?: number[] | null;
+            /**
+             * Reset
+             * @description 为 true 时清掉覆盖，回落到默认口径
+             * @default false
+             */
+            reset: boolean;
+        };
         /** BindRequest */
         BindRequest: {
             /**
@@ -1304,6 +1387,12 @@ export interface components {
         /** Envelope[AwardGrantRecord] */
         Envelope_AwardGrantRecord_: {
             data: components["schemas"]["AwardGrantRecord"];
+            /** Requestid */
+            requestId?: string;
+        };
+        /** Envelope[AwardsConfigOut] */
+        Envelope_AwardsConfigOut_: {
+            data: components["schemas"]["AwardsConfigOut"];
             /** Requestid */
             requestId?: string;
         };
@@ -6116,7 +6205,7 @@ export interface operations {
     exportSettlement: {
         parameters: {
             query?: {
-                /** @description 奖金总额（元）；不传则金额列留空，只出比例 */
+                /** @description 奖金总额（元）；不传则用后台配好的总池，后台也没定就只出比例 */
                 totalPool?: number | null;
             };
             header?: {
@@ -6962,6 +7051,186 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Envelope_RiskRow_"];
+                };
+            };
+            /** @description 参数或业务规则不通过 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 未登录或登录态失效 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 无权限 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 资源不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 状态冲突（重复投票、锁仓、已收盘等） */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 参数结构不合法（已统一包装，不使用默认 422） */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 操作过于频繁，按 Retry-After 退避 */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    get_read_awards_config: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Device-Id"?: string | null;
+            };
+            path: {
+                /** @description 活动 id，vibe-2026 */
+                eventId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Envelope_AwardsConfigOut_"];
+                };
+            };
+            /** @description 参数或业务规则不通过 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 未登录或登录态失效 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 无权限 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 资源不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 状态冲突（重复投票、锁仓、已收盘等） */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 参数结构不合法（已统一包装，不使用默认 422） */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 操作过于频繁，按 Retry-After 退避 */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    patch_patch_awards_config: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Device-Id"?: string | null;
+            };
+            path: {
+                /** @description 活动 id，vibe-2026 */
+                eventId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AwardsConfigPatch"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Envelope_AwardsConfigOut_"];
                 };
             };
             /** @description 参数或业务规则不通过 */

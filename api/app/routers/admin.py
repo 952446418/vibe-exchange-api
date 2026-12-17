@@ -28,6 +28,8 @@ from app.schemas import (
     AccountStatusRequest,
     AwardGrantPatch,
     AwardGrantRequest,
+    AwardsConfigOut,
+    AwardsConfigPatch,
     AccountStatusResult,
     AdminLoginRequest,
     AdminSession,
@@ -398,16 +400,24 @@ def export_settlement(
     admin: AdminDep,
     ctx: CtxDep,
     totalPool: float | None = Query(
-        default=None, ge=0, description="奖金总额（元）；不传则金额列留空，只出比例"
+        default=None,
+        ge=0,
+        description="奖金总额（元）；不传则用后台配好的总池，后台也没定就只出比例",
     ),
 ) -> Response:
     """导出发奖名单。
 
     为什么是 CSV 而不是 xlsx：这一步只是把名单交给财务/运营，CSV 用 Excel 双击就能开，
     不需要为了一个导出把 openpyxl 塞进镜像。金额列在奖金总额未定时留空，
-    定下来之后带 `?totalPool=100000` 重导一次即可，比例口径不变。
+    总池优先取本次请求带的 `?totalPool=`，没带就用后台「奖池与分配」里配的值；
+    两处都没有（=0）时金额列留空，只出比例。
     """
     limiter.hit("admin", account_id=admin.accountId, ip_hash=ctx.ipHash)
+    from app.domain import awards as awards_domain
+
+    if totalPool is None:
+        configured = awards_domain.total_pool()
+        totalPool = configured if configured > 0 else None
     settlement = current_settlement()
     works = store.work_map()
     accounts = store.account_map()
@@ -816,6 +826,73 @@ def _params_out() -> EventParamsOut:
             name: (item.isoformat() if isinstance(item, datetime) else str(item))
             for name, item in defaults.items()
         },
+    )
+
+
+@router.get(
+    "/admin/awards/config",
+    response_model=Envelope[AwardsConfigOut],
+    summary="奖池与分配口径（总池金额 / 两池占比 / Top5 权重）",
+)
+def read_awards_config(admin: AdminDep, ctx: CtxDep) -> Envelope[AwardsConfigOut]:
+    limiter.hit("admin", account_id=admin.accountId, ip_hash=ctx.ipHash)
+    return Envelope(data=_awards_out())
+
+
+@router.patch(
+    "/admin/awards/config",
+    response_model=Envelope[AwardsConfigOut],
+    summary="改奖池与分配口径（结算预览与导出立即生效）",
+)
+def patch_awards_config(
+    payload: AwardsConfigPatch, admin: AdminDep, ctx: CtxDep
+) -> Envelope[AwardsConfigOut]:
+    from app.domain import awards as awards_domain
+
+    limiter.hit("admin", account_id=admin.accountId, ip_hash=ctx.ipHash)
+    if payload.reset:
+        awards_domain.reset()
+        _audit(ctx, admin, action="awards.reset", detail="奖池与分配口径回落默认")
+        return Envelope(data=_awards_out())
+
+    changes: dict[str, object | None] = {}
+    if payload.totalPool is not None:
+        changes["totalPool"] = payload.totalPool
+    if payload.creatorPoolShare is not None:
+        changes["creatorPoolShare"] = payload.creatorPoolShare
+    if payload.creatorWeights is not None:
+        changes["creatorWeights"] = payload.creatorWeights
+    if payload.investorWeights is not None:
+        changes["investorWeights"] = payload.investorWeights
+    if not changes:
+        return Envelope(data=_awards_out())
+
+    before = awards_domain.current()
+    try:
+        after = awards_domain.apply(changes)
+    except ValueError as exc:
+        raise invalid(str(exc)) from None
+
+    detail = "；".join(
+        f"{name}: {before[name]} → {after[name]}"
+        for name in changes
+        if before.get(name) != after.get(name)
+    ) or "提交与现值一致"
+    _audit(ctx, admin, action="awards.config", detail=detail)
+    return Envelope(data=_awards_out())
+
+
+def _awards_out() -> AwardsConfigOut:
+    from app.domain import awards as awards_domain
+
+    value = awards_domain.current()
+    return AwardsConfigOut(
+        totalPool=float(value["totalPool"]),  # type: ignore[arg-type]
+        creatorPoolShare=float(value["creatorPoolShare"]),  # type: ignore[arg-type]
+        creatorWeights=[float(x) for x in value["creatorWeights"]],  # type: ignore[union-attr]
+        investorWeights=[float(x) for x in value["investorWeights"]],  # type: ignore[union-attr]
+        overridden=awards_domain.overridden(),
+        defaults=awards_domain.defaults(),
     )
 
 

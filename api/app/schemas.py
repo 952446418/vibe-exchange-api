@@ -673,6 +673,27 @@ class EventParamsPatch(BaseModel):
     reset: bool = Field(default=False, description="为 true 时清掉全部覆盖，回落到 env 默认")
 
 
+class AwardsConfigOut(BaseModel):
+    """奖池与分配口径：后台可配，结算预览与导出都用这一份。"""
+
+    totalPool: float = Field(description="奖金总额（元）；0 表示还没定，只出比例不换算金额")
+    creatorPoolShare: float = Field(description="创作者池占总池比例，投资人池自动拿剩下的")
+    creatorWeights: list[float] = Field(description="创作者 Top1–5 相对权重，按总和归一化")
+    investorWeights: list[float] = Field(description="投资人 Top1–5 相对权重，按总和归一化")
+    overridden: bool = Field(description="是否有后台覆盖")
+    defaults: dict[str, object] = Field(description="代码里的默认口径，便于一键回滚对比")
+
+
+class AwardsConfigPatch(BaseModel):
+    """只提交要改的字段；reset=true 全部回落默认。"""
+
+    totalPool: float | None = Field(default=None, ge=0)
+    creatorPoolShare: float | None = Field(default=None, gt=0, lt=1)
+    creatorWeights: list[float] | None = Field(default=None, description="5 个非负权重")
+    investorWeights: list[float] | None = Field(default=None, description="5 个非负权重")
+    reset: bool = Field(default=False, description="为 true 时清掉覆盖，回落到默认口径")
+
+
 class AwardGrantRequest(BaseModel):
     award: str = Field(description="奖项名，如「2026 年度 Vibe 王 Top 1」")
     recipient: str = Field(description="获奖人/作品署名")
