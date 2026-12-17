@@ -17,7 +17,7 @@ from app.deps import API_PREFIX, ERROR_RESPONSES, AdminDep, require_event
 from app.domain.clock import iso, now
 from app.domain.settlement import split_amount
 from app.domain.snapshot import take_snapshot as take_snapshot_now
-from app.errors import not_found
+from app.errors import conflict, not_found
 from app.models import AuditRecord
 from app.schemas import (
     AdminReviewQueue,
@@ -244,7 +244,10 @@ def export_settlement(
                 _amount(award.share),
             ]
         )
-    # 汇总行方便财务核对总和是不是 100%
+    # 汇总行方便财务核对总和是不是 100%。
+    # 金额按「实际写出去的行」累加，而不是直接抄总池：一个奖项都没发出去时，合计必须是 0.00，
+    # 否则财务会以为要打出去一整池钱。
+    awarded = settlement.creatorTotal + settlement.investorTotal
     writer.writerow(
         [
             "合计",
@@ -253,8 +256,8 @@ def export_settlement(
             "",
             "",
             "",
-            f"{settlement.creatorTotal + settlement.investorTotal:.0%}",
-            "" if totalPool is None else f"{totalPool:.2f}",
+            f"{awarded:.0%}",
+            "" if totalPool is None else f"{split_amount(awarded, totalPool):.2f}",
         ]
     )
 
@@ -311,6 +314,9 @@ def take_snapshot(
     day: str | None = Query(default=None, description="补打某天，格式 2026-12-28；不传则按今天"),
 ) -> Envelope[RankSnapshotTaken]:
     limiter.hit("admin", account_id=admin.accountId, ip_hash=ctx.ipHash)
+    if phase_at(now()) == "before_open":
+        # 开盘前没有任何投票，打出来的快照全是空壳，补打也没意义；等开盘后再补漏的那天
+        raise conflict("活动尚未开盘，没有可快照的榜单")
     payload = take_snapshot_now(day=day)
     _audit(
         ctx,

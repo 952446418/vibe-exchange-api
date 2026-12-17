@@ -93,6 +93,14 @@ def test_admin_can_take_and_list_snapshot(client) -> None:
     assert [row["action"] for row in rows] == ["snapshot.take"]
 
 
+def test_snapshot_refuses_before_open(client) -> None:
+    """开盘前榜单是空的，补打出来只会是空壳，直接拒掉，免得库里躺着误导人的快照。"""
+    set_clock("2026-12-18T13:00:00+08:00")
+    response = client.post(f"{API}/admin/snapshots", headers=ADMIN)
+    assert response.status_code == 409, response.text
+    assert store.list_rank_snapshots() == []
+
+
 def test_snapshot_requires_admin(client) -> None:
     assert client.post(f"{API}/admin/snapshots", headers=auth("u-snap-no")).status_code == 403
 
@@ -137,7 +145,20 @@ def test_export_settlement_with_total_pool(client) -> None:
     rows = list(csv.reader(io.StringIO(response.content.decode("utf-8-sig"))))
     creators = [row for row in rows[1:] if row[0] == "创作者"]
     assert creators[0][7] == "25000.00"  # 25% × 10 万
-    assert rows[-1][7] == "100000.00"
+    # 合计按「真发出去的份额」累加，不是抄总池
+    awarded = float(rows[-1][6].rstrip("%"))
+    assert rows[-1][7] == f"{awarded / 100 * 100000:.2f}"
+
+
+def test_export_settlement_without_any_award_is_zero(client) -> None:
+    """一件作品都没上榜时，合计必须是 0.00，否则财务会按总额打钱。"""
+    set_clock("2026-12-18T13:00:00+08:00")
+    response = client.get(
+        f"{API}/admin/settlement/export", headers=ADMIN, params={"totalPool": 100000}
+    )
+    rows = list(csv.reader(io.StringIO(response.content.decode("utf-8-sig"))))
+    assert rows[-1][0] == "合计"
+    assert rows[-1][7] == "0.00"
 
 
 def test_export_settlement_requires_admin(client) -> None:
