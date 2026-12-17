@@ -9,7 +9,7 @@ from fastapi import APIRouter, Depends
 from app.config import event_config, runtime_flags
 from app.deps import API_PREFIX, ERROR_RESPONSES, AccountDep, require_event
 from app.domain.clock import iso, now
-from app.domain.rules import ensure_trading
+from app.domain.rules import ensure_voting
 from app.errors import conflict, invalid
 from app.models import AuditRecord
 from app.schemas import (
@@ -46,7 +46,7 @@ def create_share_intent(account: AccountDep, ctx: CtxDep) -> Envelope[ShareInten
     原实现是「调一次接口就发一张」，等于把发钞口直接暴露给脚本；
     现在改成两段式，凭证绑定账号、24 小时过期、只能用一次。
     """
-    ensure_trading()
+    ensure_voting()
     limiter.hit("share", account_id=account.accountId, ip_hash=ctx.ipHash)
 
     used = store.share_claims_today(account.accountId)
@@ -75,7 +75,7 @@ def create_share_intent(account: AccountDep, ctx: CtxDep) -> Envelope[ShareInten
 def claim_share(
     payload: ShareClaimRequest, account: AccountDep, ctx: CtxDep
 ) -> Envelope[ShareClaimResult]:
-    ensure_trading()
+    ensure_voting()
     limiter.hit("share", account_id=account.accountId, ip_hash=ctx.ipHash)
 
     used = store.share_claims_today(account.accountId)

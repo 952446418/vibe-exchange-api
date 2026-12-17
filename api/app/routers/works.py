@@ -11,7 +11,7 @@ from fastapi import APIRouter, Depends, Query
 from app.config import event_config
 from app.deps import API_PREFIX, ERROR_RESPONSES, AccountDep, IdempotencyDep, require_event
 from app.domain.clock import iso, now
-from app.domain.rules import assert_demo_url
+from app.domain.rules import assert_demo_url, assert_work_copy
 from app.errors import conflict, forbidden, invalid, not_found
 from app.models import WorkRecord
 from app.schemas import (
@@ -87,6 +87,7 @@ def create_work(
     title = payload.title.strip()
     if len(title) < 2:
         raise invalid("作品名太短")
+    assert_work_copy(title, payload.description)
     assert_demo_url(payload.demoUrl)
 
     mine = store.count_works(author_id=account.accountId)

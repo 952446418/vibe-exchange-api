@@ -5,6 +5,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends
 
 from app.deps import API_PREFIX, ERROR_RESPONSES, AccountDep, IdempotencyDep, require_event
+from app.domain.moderation import assert_clean
 from app.domain.rules import assert_comment
 from app.errors import forbidden, not_found
 from app.schemas import CommentRequest, Envelope, ReviewCreated
@@ -35,6 +36,7 @@ def create_review(
         raise not_found("作品不存在")
     comment = payload.comment.strip()
     assert_comment(comment)
+    assert_clean(comment, "评语")
     record = store.add_review(
         account_id=account.accountId, work_id=workId, comment=comment, idempotency_key=key
     )

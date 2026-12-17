@@ -79,6 +79,7 @@ OPERATION_IDS: dict[tuple[str, str], str] = {
     ("GET", "/api/v1/events/{eventId}/admin/reviews"): "reviews",
     ("POST", "/api/v1/events/{eventId}/admin/works/{workId}/review"): "approveWork",
     ("POST", "/api/v1/events/{eventId}/admin/reviews/{reviewId}"): "reviewRisk",
+    ("GET", "/api/v1/events/{eventId}/admin/event"): "eventConfig",
     ("PATCH", "/api/v1/events/{eventId}/admin/event"): "configure",
     ("GET", "/api/v1/events/{eventId}/admin/settlement"): "settlement",
     ("GET", "/api/v1/events/{eventId}/admin/settlement/export"): "exportSettlement",

@@ -11,7 +11,7 @@ import styles from "./Admin.module.css";
 const KEY = "vibe-admin-token";
 const API = "/api/v1/events/vibe-2026";
 
-type Envelope<T> = { data: T; error?: { error: { message: string } } };
+type Envelope<T> = { data: T; error?: { code: string; message: string } };
 
 async function call<T>(path: string, init?: RequestInit): Promise<T> {
   const token = localStorage.getItem(KEY) ?? "";
@@ -26,7 +26,7 @@ async function call<T>(path: string, init?: RequestInit): Promise<T> {
   const text = await response.text();
   const body = text ? (JSON.parse(text) as Envelope<T>) : ({ data: null } as Envelope<T>);
   if (!response.ok || body.data == null)
-    throw new Error(body.error?.error.message ?? `请求失败（${response.status}）`);
+    throw new Error(body.error?.message ?? `请求失败（${response.status}）`);
   return body.data;
 }
 

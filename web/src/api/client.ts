@@ -1,6 +1,7 @@
 import createClient from "openapi-fetch";
 import type { paths, operations } from "./schema";
 import { signIn } from "../components/auth";
+import { newId } from "./ids";
 
 // 不是每个 200 都带 JSON 体（比如结算导出的 CSV 就是裸 Response），
 // 所以先取出 200 的 content，取不到就退化成 never，避免整片类型被拖垮
@@ -47,7 +48,16 @@ const client = createClient<paths>({
   baseUrl: import.meta.env.VITE_API_ORIGIN ?? "",
   // 会话令牌统一注入；若令牌失效（后端重启等），静默重建身份并重试一次
   fetch: async (input: Request, init?: RequestInit): Promise<Response> => {
+    // openapi-fetch 把 content-type 写在 Request 自身的 headers 里，
+    // 若这里只拿 init.headers 重建请求，会把 content-type 丢掉，
+    // 后端收到裸 bytes 直接 400（分享核销就是这么挂的）。
+    const template = input instanceof Request ? input.clone() : null;
     const send = (token: string) => {
+      if (template) {
+        const req = template.clone();
+        if (token) req.headers.set("authorization", `Bearer ${token}`);
+        return fetch(req);
+      }
       const headers = new Headers(init?.headers);
       if (token) headers.set("authorization", `Bearer ${token}`);
       return fetch(input, { ...init, headers });
@@ -146,7 +156,7 @@ export const api = {
       client.POST(`${base}/works/{workId}/investments`, {
         params: {
           path: { ...path, workId },
-          header: { "Idempotency-Key": crypto.randomUUID() },
+          header: { "Idempotency-Key": newId() },
         },
         body: { amount, comment },
       }),
@@ -163,7 +173,7 @@ export const api = {
       client.POST(`${base}/portfolio/reallocate`, {
         params: {
           path,
-          header: { "Idempotency-Key": crypto.randomUUID() },
+          header: { "Idempotency-Key": newId() },
         },
         body,
       }),
@@ -173,7 +183,7 @@ export const api = {
       client.POST(`${base}/works/{workId}/reviews`, {
         params: {
           path: { ...path, workId },
-          header: { "Idempotency-Key": crypto.randomUUID() },
+          header: { "Idempotency-Key": newId() },
         },
         body: { comment },
       }),
@@ -213,7 +223,7 @@ export const api = {
       client.POST(`${base}/works`, {
         params: {
           path,
-          header: { "Idempotency-Key": crypto.randomUUID() },
+          header: { "Idempotency-Key": newId() },
         },
         body,
       }),

@@ -80,3 +80,22 @@ def test_admin_is_not_counted_as_participant(client, monkeypatch) -> None:
     snapshot = take_snapshot()
     assert snapshot["participants"] == 0
     assert snapshot["untouchedBalance"] == 0
+
+
+def test_event_config_is_readable_and_writable(client) -> None:
+    """后台「活动开关」页签要先读一次当前状态，只给 PATCH 会让页面永远加载不出来。"""
+    before = client.get(f"{API}/admin/event", headers=ADMIN)
+    assert before.status_code == 200, before.text
+    assert before.json()["data"]["tradingEnabled"] is True
+
+    patched = client.patch(
+        f"{API}/admin/event", headers=ADMIN, json={"tradingEnabled": False}
+    )
+    assert patched.status_code == 200, patched.text
+    after = client.get(f"{API}/admin/event", headers=ADMIN).json()["data"]
+    assert after["tradingEnabled"] is False
+
+    # 关盘之后写操作必须被拦，读没问题
+    closed = client.post(f"{API}/share/intents", headers=auth("u-cfg"))
+    assert closed.status_code == 409
+    assert closed.json()["error"]["code"] == "EVENT_CLOSED"

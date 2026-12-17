@@ -166,6 +166,23 @@ def moderate_review(
     return Envelope(data=ModerationResult(reviewId=record.reviewId, status=record.status))
 
 
+def _config_out() -> EventConfigOut:
+    return EventConfigOut(
+        tradingEnabled=runtime_flags.trading_enabled,
+        awardsPublished=runtime_flags.awards_published,
+        headline=runtime_flags.headline,
+        pickOfTheDay=runtime_flags.pick_of_the_day,
+        phase=phase_at(now()),
+    )
+
+
+@router.get("/admin/event", response_model=Envelope[EventConfigOut], summary="读当前活动配置（开关盘 / 放榜 / 播报文案）")
+def read_event(admin: AdminDep, ctx: CtxDep) -> Envelope[EventConfigOut]:
+    """后台「活动开关」页签进入时先读一次，避免只靠 PATCH 返回值猜当前状态。"""
+    limiter.hit("admin", account_id=admin.accountId, ip_hash=ctx.ipHash)
+    return Envelope(data=_config_out())
+
+
 @router.patch("/admin/event", response_model=Envelope[EventConfigOut], summary="活动配置（开关盘 / 放榜 / 播报文案）")
 def patch_event(payload: EventPatchRequest, admin: AdminDep, ctx: CtxDep) -> Envelope[EventConfigOut]:
     limiter.hit("admin", account_id=admin.accountId, ip_hash=ctx.ipHash)
@@ -184,15 +201,7 @@ def patch_event(payload: EventPatchRequest, admin: AdminDep, ctx: CtxDep) -> Env
         changes.append(f"pickOfTheDay={payload.pickOfTheDay}")
     if changes:
         _audit(ctx, admin, action="event.configure", target=None, detail="; ".join(changes))
-    return Envelope(
-        data=EventConfigOut(
-            tradingEnabled=runtime_flags.trading_enabled,
-            awardsPublished=runtime_flags.awards_published,
-            headline=runtime_flags.headline,
-            pickOfTheDay=runtime_flags.pick_of_the_day,
-            phase=phase_at(now()),
-        )
-    )
+    return Envelope(data=_config_out())
 
 
 @router.get("/admin/settlement", response_model=Envelope[Settlement], summary="结算预览（只出比例，不出金额）")

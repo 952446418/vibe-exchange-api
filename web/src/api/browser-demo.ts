@@ -1,3 +1,4 @@
+import { newId } from "./ids";
 import type {
   Awards,
   CreateWorkInput,
@@ -208,7 +209,7 @@ export const browserDemo = {
       comment,
       createdAt: dateNow(),
     });
-    return { reviewId: crypto.randomUUID(), status: "published" };
+    return { reviewId: newId(), status: "published" };
   },
   uploadAsset(data: string, type: string) {
     return `data:${type};base64,${data}`;
@@ -218,7 +219,7 @@ export const browserDemo = {
       throw new Error("每位创作者最多挂牌 3 件作品");
     const index = ++newWorkNumber;
     const work: Work = {
-      workId: crypto.randomUUID(),
+      workId: newId(),
       number: `VIBE-${String(index).padStart(3, "0")}`,
       title: body.title,
       description: body.description,

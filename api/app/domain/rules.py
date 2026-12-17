@@ -11,10 +11,20 @@ from datetime import datetime
 from urllib.parse import urlparse
 
 from app.config import event_config, phase_at, runtime_flags
+from app.domain.clock import now
+from app.domain.moderation import assert_clean, assert_length
 from app.errors import ApiError, closed, conflict, forbidden, invalid
 from app.models import AccountRecord, WorkRecord
 
 _WHITESPACE = re.compile(r"\s+")
+
+
+def assert_work_copy(title: str, description: str) -> None:
+    """挂牌文案：长度 + 内容安全（作品名会出现在公开榜单上）。"""
+    assert_length(title, 40, "作品名")
+    assert_length(description, 800, "作品介绍")
+    assert_clean(title, "作品名")
+    assert_clean(description, "作品介绍")
 
 
 def comment_chars(comment: str) -> int:
@@ -26,6 +36,20 @@ def ensure_trading() -> None:
     """运营总开关：演练或熔断时关掉，所有写操作一律拒绝。"""
     if not runtime_flags.trading_enabled:
         raise closed("活动当前已暂停交易，请稍后再试")
+
+
+def ensure_voting(moment: datetime | None = None) -> None:
+    """只在投票期（开盘 ~ 锁仓前）放行。
+
+    分享发钞这类「能凭空加票」的动作必须卡在这里：开盘前注册能拿初始 3 张，
+    若分享也放开，攒到 12/21 开盘就比后来者多十几张票，等于提前抢跑。
+    """
+    ensure_trading()
+    phase = phase_at(moment or now())
+    if phase == "before_open":
+        raise conflict("活动还没开盘", "EVENT_NOT_OPEN")
+    if phase != "voting":
+        raise closed("已封榜锁仓，不能再领票或投票")
 
 
 def assert_comment(comment: str, minimum: int | None = None) -> None:
@@ -86,6 +110,7 @@ def assert_invest(ctx: InvestContext) -> None:
 
     assert_note_amount(ctx.amount, ctx.account.balance)
     assert_comment(ctx.comment)
+    assert_clean(ctx.comment, "评语")
 
     if ctx.once_per_work and ctx.already_invested:
         raise conflict("同一件作品只能投一次，想调整请用改投", "ALREADY_INVESTED")
