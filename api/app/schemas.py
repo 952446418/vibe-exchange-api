@@ -8,6 +8,7 @@
 
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Generic, Literal, TypeVar
 
 from pydantic import BaseModel, Field
@@ -483,11 +484,15 @@ class RankSnapshotTaken(BaseModel):
 
 class AdminLoginRequest(BaseModel):
     secret: str = Field(min_length=1, description="服务端 VIBE_ADMIN_SECRET 配置的运营密钥")
+    name: str | None = Field(
+        default=None, max_length=24, description="运营署名（可选），写进审计，多人共用密钥时能分清是谁"
+    )
 
 
 class AdminSession(BaseModel):
     token: str
     expiresAt: str
+    actor: str | None = Field(default=None, description="本次会话的运营署名，未填则空")
     accountId: str
 
 
@@ -566,6 +571,28 @@ class EventPatchRequest(BaseModel):
 
 class ExcludeInvestmentRequest(BaseModel):
     reason: str | None = None
+
+
+class EventWindowOut(BaseModel):
+    """活动四个时间点：env 默认值 + 后台覆盖后的实际值。"""
+
+    opensAt: str = Field(description="开盘：此前只能浏览作品")
+    reallocateUntil: str = Field(description="锁仓起点：不能再调仓，同时开始隐藏排名")
+    closeAt: str = Field(description="截止：投票与改动全部停止，进入结算")
+    awardsAt: str = Field(description="放榜：排名公开")
+    phase: Phase
+    overridden: bool = Field(description="是否有后台覆盖（否则全用 env 默认）")
+    defaults: dict[str, str] = Field(description="env 默认的四个时间点，便于一键回滚对比")
+
+
+class EventWindowPatch(BaseModel):
+    """只提交要改的点；显式传 null 表示该点回落到 env 默认值。"""
+
+    opensAt: datetime | None = None
+    reallocateUntil: datetime | None = None
+    closeAt: datetime | None = None
+    awardsAt: datetime | None = None
+    reset: bool = Field(default=False, description="为 true 时清掉全部覆盖，四个点全部回落到 env 默认")
 
 
 class EventConfigOut(BaseModel):

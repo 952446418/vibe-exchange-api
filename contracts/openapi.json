@@ -4160,6 +4160,265 @@
         }
       }
     },
+    "/api/v1/events/{eventId}/admin/window": {
+      "get": {
+        "tags": [
+          "后台"
+        ],
+        "summary": "活动时间窗（含后台覆盖）",
+        "operationId": "adminWindow",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "eventId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": "活动 id，vibe-2026",
+              "title": "Eventid"
+            },
+            "description": "活动 id，vibe-2026"
+          },
+          {
+            "name": "X-Device-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Device-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope_EventWindowOut_"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "参数或业务规则不通过",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未登录或登录态失效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "无权限",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "资源不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "状态冲突（重复投票、锁仓、已收盘等）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "参数结构不合法（已统一包装，不使用默认 422）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "操作过于频繁，按 Retry-After 退避",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "后台"
+        ],
+        "summary": "改活动时间窗（改完立即生效，不用重启）",
+        "description": "运营最常做的一次性调整：提前开盘、故障推迟、改锁仓时间。\n\n以前写死在 env 里，改一次要重启容器——开盘当天不适合重启，所以改成写库覆盖：\n进程内 10 秒缓存，多 worker 最多 10 秒全部对齐。\n`reset=true` 一键回落到 env 默认，避免慌的时候记不住原值。",
+        "operationId": "setEventWindow",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "eventId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": "活动 id，vibe-2026",
+              "title": "Eventid"
+            },
+            "description": "活动 id，vibe-2026"
+          },
+          {
+            "name": "X-Device-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Device-Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EventWindowPatch"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope_EventWindowOut_"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "参数或业务规则不通过",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未登录或登录态失效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "无权限",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "资源不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "状态冲突（重复投票、锁仓、已收盘等）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "参数结构不合法（已统一包装，不使用默认 422）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "操作过于频繁，按 Retry-After 退避",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/events/{eventId}/admin/settlement": {
       "get": {
         "tags": [
@@ -4915,6 +5174,162 @@
                 "schema": {
                   "$ref": "#/components/schemas/Envelope_AuditPage_"
                 }
+              }
+            }
+          },
+          "400": {
+            "description": "参数或业务规则不通过",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未登录或登录态失效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "无权限",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "资源不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "状态冲突（重复投票、锁仓、已收盘等）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "参数结构不合法（已统一包装，不使用默认 422）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "操作过于频繁，按 Retry-After 退避",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/events/{eventId}/admin/audit/export": {
+      "get": {
+        "tags": [
+          "后台"
+        ],
+        "summary": "导出审计流水（CSV，带操作人署名）",
+        "description": "审计导出给合规/事后复盘：谁、什么时候、哪个 IP/设备、干了什么。\n\nIP/设备在库里只有哈希，导出后也拿不到真实 IP。",
+        "operationId": "exportAudit",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "eventId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": "活动 id，vibe-2026",
+              "title": "Eventid"
+            },
+            "description": "活动 id，vibe-2026"
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 20000,
+              "minimum": 1,
+              "description": "最多导出多少条",
+              "default": 2000,
+              "title": "Limit"
+            },
+            "description": "最多导出多少条"
+          },
+          {
+            "name": "action",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "按动作过滤，如 work.decide",
+              "title": "Action"
+            },
+            "description": "按动作过滤，如 work.decide"
+          },
+          {
+            "name": "X-Device-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Device-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
               }
             }
           },
@@ -5822,6 +6237,19 @@
             "minLength": 1,
             "title": "Secret",
             "description": "服务端 VIBE_ADMIN_SECRET 配置的运营密钥"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 24
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name",
+            "description": "运营署名（可选），写进审计，多人共用密钥时能分清是谁"
           }
         },
         "type": "object",
@@ -5859,6 +6287,18 @@
           "expiresAt": {
             "type": "string",
             "title": "Expiresat"
+          },
+          "actor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Actor",
+            "description": "本次会话的运营署名，未填则空"
           },
           "accountId": {
             "type": "string",
@@ -6425,6 +6865,22 @@
         ],
         "title": "Envelope[EventConfigOut]"
       },
+      "Envelope_EventWindowOut_": {
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/EventWindowOut"
+          },
+          "requestId": {
+            "type": "string",
+            "title": "Requestid"
+          }
+        },
+        "type": "object",
+        "required": [
+          "data"
+        ],
+        "title": "Envelope[EventWindowOut]"
+      },
       "Envelope_Feed_": {
         "properties": {
           "data": {
@@ -6975,6 +7431,126 @@
         },
         "type": "object",
         "title": "EventPatchRequest"
+      },
+      "EventWindowOut": {
+        "properties": {
+          "opensAt": {
+            "type": "string",
+            "title": "Opensat",
+            "description": "开盘：此前只能浏览作品"
+          },
+          "reallocateUntil": {
+            "type": "string",
+            "title": "Reallocateuntil",
+            "description": "锁仓起点：不能再调仓，同时开始隐藏排名"
+          },
+          "closeAt": {
+            "type": "string",
+            "title": "Closeat",
+            "description": "截止：投票与改动全部停止，进入结算"
+          },
+          "awardsAt": {
+            "type": "string",
+            "title": "Awardsat",
+            "description": "放榜：排名公开"
+          },
+          "phase": {
+            "type": "string",
+            "enum": [
+              "before_open",
+              "voting",
+              "locked",
+              "closed"
+            ],
+            "title": "Phase"
+          },
+          "overridden": {
+            "type": "boolean",
+            "title": "Overridden",
+            "description": "是否有后台覆盖（否则全用 env 默认）"
+          },
+          "defaults": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "title": "Defaults",
+            "description": "env 默认的四个时间点，便于一键回滚对比"
+          }
+        },
+        "type": "object",
+        "required": [
+          "opensAt",
+          "reallocateUntil",
+          "closeAt",
+          "awardsAt",
+          "phase",
+          "overridden",
+          "defaults"
+        ],
+        "title": "EventWindowOut",
+        "description": "活动四个时间点：env 默认值 + 后台覆盖后的实际值。"
+      },
+      "EventWindowPatch": {
+        "properties": {
+          "opensAt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Opensat"
+          },
+          "reallocateUntil": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reallocateuntil"
+          },
+          "closeAt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Closeat"
+          },
+          "awardsAt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Awardsat"
+          },
+          "reset": {
+            "type": "boolean",
+            "title": "Reset",
+            "description": "为 true 时清掉全部覆盖，四个点全部回落到 env 默认",
+            "default": false
+          }
+        },
+        "type": "object",
+        "title": "EventWindowPatch",
+        "description": "只提交要改的点；显式传 null 表示该点回落到 env 默认值。"
       },
       "ExcludeInvestmentRequest": {
         "properties": {

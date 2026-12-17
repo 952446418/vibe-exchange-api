@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Link } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, authSession } from "../../api/client";
+import { bindWithTicket, loginWithTicket, requestTicket } from "../../api/linkgen";
 import { Amount } from "../../components/Amount";
 import { Status } from "../../components/Status";
 import { Icon } from "../../components/Icon";
@@ -18,6 +19,8 @@ export function MePage() {
   const [enterError, setEnterError] = useState("");
   const [copied, setCopied] = useState("");
   const [shareResult, setShareResult] = useState("");
+  const [linkgen, setLinkgen] = useState<"idle" | "busy">("idle");
+  const [linkgenNote, setLinkgenNote] = useState("");
 
   const wallet = useQuery({
     queryKey: ["wallet"],
@@ -76,6 +79,33 @@ export function MePage() {
     }
   }
 
+  /**
+   * 主站统一登录：点的时候才去要票。
+   *
+   * 未登录 → /auth/sso（首次自动开号）；已登录 → /auth/bind（把主站身份绑到当前账号，
+   * 同主站的旧号自动合并）。主站没开通票就提示一句，再用活动内一键进入兜底。
+   */
+  async function enterWithLinkgen() {
+    if (linkgen === "busy") return;
+    setLinkgen("busy");
+    setLinkgenNote("");
+    try {
+      const ticket = await requestTicket();
+      const token = localStorage.getItem("vibe-token") ?? "";
+      const session = token
+        ? await bindWithTicket(ticket, token)
+        : await loginWithTicket(ticket);
+      signIn(session.token, session.nickname, session.userId);
+      for (const key of [["wallet"], ["investorReport"]])
+        void cache.invalidateQueries({ queryKey: key });
+      setLinkgenNote(`已用主站账号进入：${session.nickname}`);
+    } catch (e) {
+      setLinkgenNote(e instanceof Error ? e.message : "主站登录失败，可以先用活动内账号进入");
+    } finally {
+      setLinkgen("idle");
+    }
+  }
+
   async function copy(text: string, tag: string) {
     try {
       await navigator.clipboard.writeText(text);
@@ -104,7 +134,18 @@ export function MePage() {
           <button className="btn" disabled={entering} onClick={enter}>
             {entering ? "进入中…" : "一键进入领币"}
           </button>
+          <button
+            className="btn alt"
+            disabled={linkgen === "busy"}
+            onClick={() => void enterWithLinkgen()}
+          >
+            {linkgen === "busy" ? "正在连主站…" : "用 LinkGen 主站账号进入"}
+          </button>
           {enterError && <p className={styles.error}>{enterError}</p>}
+          {linkgenNote && <p className={styles.hint}>{linkgenNote}</p>}
+          <p className={styles.hint}>
+            两条路等价：主站账号和活动内账号都能拿 3 张百元大钞，票和持仓各自独立结算前会合并。
+          </p>
         </section>
       </div>
     );
@@ -153,6 +194,24 @@ export function MePage() {
               </strong>
               <small>次 / 上限 {wallet.data.reallocationLimit}</small>
             </div>
+          </section>
+
+          <section className="panel" aria-label="主站账号">
+            <div className={styles.heading}>
+              <h2>LinkGen 主站账号</h2>
+              <small>可选，绑定后主站身份下的旧号会自动合并</small>
+            </div>
+            <p className={styles.hint}>
+              绑的是主站签名的身份票据，不是浏览器里的昵称；合并只迁移持仓和记录，票不会翻倍。
+            </p>
+            <button
+              className="btn alt"
+              disabled={linkgen === "busy"}
+              onClick={() => void enterWithLinkgen()}
+            >
+              {linkgen === "busy" ? "正在连主站…" : "绑定主站账号"}
+            </button>
+            {linkgenNote && <p className={styles.hint}>{linkgenNote}</p>}
           </section>
 
           <section className={`panel ${styles.share}`} aria-label="分享领票">

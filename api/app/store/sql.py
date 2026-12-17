@@ -31,6 +31,7 @@ from app.db.tables import (
     InvestmentRow,
     RankSnapshotRow,
     ReviewRow,
+    SettingRow,
     ShareClaimRow,
     ShareIntentRow,
     UserEventRow,
@@ -503,6 +504,27 @@ class SqlStore:
         }
 
     # —— 审计 ——
+
+    def get_setting(self, key: str) -> str | None:
+        with db_session() as s:
+            row = s.get(SettingRow, key)
+            return row.v if row else None
+
+    def put_setting(self, key: str, value: str) -> None:
+        with db_session() as s:
+            row = s.get(SettingRow, key)
+            stamp = _now()
+            if row is None:
+                s.add(SettingRow(k=key, v=value, updated_at=stamp))
+            else:
+                row.v = value
+                row.updated_at = stamp
+
+    def delete_setting(self, key: str) -> None:
+        with db_session() as s:
+            row = s.get(SettingRow, key)
+            if row is not None:
+                s.delete(row)
 
     def add_audit(self, record: AuditRecord) -> AuditRecord:
         with db_session() as s:

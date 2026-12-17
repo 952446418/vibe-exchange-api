@@ -77,18 +77,28 @@ Phase = Literal["before_open", "voting", "locked", "closed"]
 
 
 def phase_at(now: datetime) -> Phase:
-    if now < event_config.opens_at:
+    """阶段判定；时间点以 `app.domain.window` 为准（env 默认 + 后台覆盖）。
+
+    这里延迟 import，避免 config ←→ window ←→ store 的循环依赖。
+    """
+    from app.domain.window import current as current_window
+
+    window = current_window()
+    if now < window["opensAt"]:
         return "before_open"
-    if now < event_config.reallocate_until:
+    if now < window["reallocateUntil"]:
         return "voting"
-    if now < event_config.close_at:
+    if now < window["closeAt"]:
         return "locked"
     return "closed"
 
 
 def rankings_hidden_at(now: datetime) -> bool:
     """12/28–12/30 隐藏排名，12/31 放榜后才公开。"""
-    return event_config.reallocate_until <= now < event_config.awards_at
+    from app.domain.window import current as current_window
+
+    window = current_window()
+    return window["reallocateUntil"] <= now < window["awardsAt"]
 
 
 def beijing_day(now: datetime) -> str:

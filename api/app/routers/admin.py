@@ -19,6 +19,7 @@ from app.config import phase_at, runtime_flags
 from app.deps import API_PREFIX, ERROR_RESPONSES, AdminDep, require_event
 from app.domain.clock import iso, now
 from app.domain import linkcheck
+from app.domain import window as window_domain
 from app.domain.settlement import split_amount
 from app.domain.snapshot import take_snapshot as take_snapshot_now
 from app.errors import conflict, forbidden, invalid, not_found
@@ -36,6 +37,8 @@ from app.schemas import (
     Envelope,
     EventConfigOut,
     EventPatchRequest,
+    EventWindowOut,
+    EventWindowPatch,
     ExcludeInvestmentRequest,
     ModerationRequest,
     ModerationResult,
@@ -68,6 +71,20 @@ router = APIRouter(
 )
 
 
+def _actor_label(admin) -> str:
+    """审计里的操作人：后台令牌是共用密钥，所以把登录时填的署名带上。
+
+    形如 `admin/李梨`；没填署名就是 `admin`，游客操作是 `anonymous`。
+    """
+    account_id = getattr(admin, "accountId", None)
+    if not account_id:
+        return "anonymous"
+    nickname = (getattr(admin, "nickname", None) or "").strip()
+    if account_id == "admin" and nickname.startswith("admin/"):
+        return nickname
+    return account_id
+
+
 def _audit(
     ctx: CtxDep,
     admin,
@@ -81,7 +98,7 @@ def _audit(
         AuditRecord(
             auditId=str(uuid.uuid4()),
             action=action,
-            actorId=getattr(admin, "accountId", "anonymous"),
+            actorId=_actor_label(admin),
             target=target,
             outcome=outcome,  # type: ignore[arg-type]
             detail=detail,
@@ -112,10 +129,21 @@ def admin_session(payload: AdminLoginRequest, ctx: CtxDep) -> Envelope[AdminSess
     limiter.hit("auth", account_id="", ip_hash=ctx.ipHash)
     if not hmac.compare_digest(payload.secret, secret):
         raise invalid("运营密钥不正确", "BAD_ADMIN_SECRET")
-    token, expires_at = tokens.issue("admin", admin=True)
-    _audit(ctx, admin=None, action="admin.login", detail="运营密钥登录")
+    actor = (payload.name or "").strip()[:24] or None
+    token, expires_at = tokens.issue("admin", admin=True, name=actor)
+    _audit(
+        ctx,
+        admin=None,
+        action="admin.login",
+        detail="运营密钥登录" + (f" · 署名 {actor}" if actor else ""),
+    )
     return Envelope(
-        data=AdminSession(token=token, expiresAt=iso(datetime.fromtimestamp(expires_at, tz=timezone.utc)), accountId="admin")
+        data=AdminSession(
+            token=token,
+            expiresAt=iso(datetime.fromtimestamp(expires_at, tz=timezone.utc)),
+            accountId="admin",
+            actor=actor,
+        )
     )
 
 
@@ -289,6 +317,63 @@ def patch_event(payload: EventPatchRequest, admin: AdminDep, ctx: CtxDep) -> Env
     if changes:
         _audit(ctx, admin, action="event.configure", target=None, detail="; ".join(changes))
     return Envelope(data=_config_out())
+
+
+def _window_out(window: dict[str, datetime]) -> EventWindowOut:
+    return EventWindowOut(
+        opensAt=window["opensAt"].isoformat(),
+        reallocateUntil=window["reallocateUntil"].isoformat(),
+        closeAt=window["closeAt"].isoformat(),
+        awardsAt=window["awardsAt"].isoformat(),
+        phase=phase_at(now()),
+        overridden=window_domain.overridden(),
+        defaults={name: value.isoformat() for name, value in window_domain.defaults().items()},
+    )
+
+
+@router.get("/admin/window", response_model=Envelope[EventWindowOut], summary="活动时间窗（含后台覆盖）")
+def read_window(admin: AdminDep, ctx: CtxDep) -> Envelope[EventWindowOut]:
+    limiter.hit("admin", account_id=admin.accountId, ip_hash=ctx.ipHash)
+    return Envelope(data=_window_out(window_domain.current()))
+
+
+@router.patch("/admin/window", response_model=Envelope[EventWindowOut], summary="改活动时间窗（改完立即生效，不用重启）")
+def patch_window(
+    payload: EventWindowPatch, admin: AdminDep, ctx: CtxDep
+) -> Envelope[EventWindowOut]:
+    """运营最常做的一次性调整：提前开盘、故障推迟、改锁仓时间。
+
+    以前写死在 env 里，改一次要重启容器——开盘当天不适合重启，所以改成写库覆盖：
+    进程内 10 秒缓存，多 worker 最多 10 秒全部对齐。
+    `reset=true` 一键回落到 env 默认，避免慌的时候记不住原值。
+    """
+    limiter.hit("admin", account_id=admin.accountId, ip_hash=ctx.ipHash)
+    if payload.reset:
+        window = window_domain.reset()
+        _audit(ctx, admin, action="event.window", detail="全部时间点回落到 env 默认")
+        return Envelope(data=_window_out(window))
+
+    changes: dict[str, str | None] = {}
+    for name in ("opensAt", "reallocateUntil", "closeAt", "awardsAt"):
+        if name in payload.model_fields_set:
+            value = getattr(payload, name)
+            changes[name] = None if value is None else value.isoformat()
+    if not changes:
+        raise invalid("没有要改的时间点", "EMPTY_WINDOW_PATCH")
+
+    before = window_domain.current()
+    try:
+        window = window_domain.apply(changes)
+    except ValueError as exc:
+        raise invalid(str(exc), "BAD_WINDOW_ORDER") from exc
+
+    detail = "; ".join(
+        f"{name} {before[name].strftime('%m-%d %H:%M')}→{window[name].strftime('%m-%d %H:%M')}"
+        for name in changes
+        if before[name] != window[name]
+    ) or "提交与现值一致"
+    _audit(ctx, admin, action="event.window", detail=detail)
+    return Envelope(data=_window_out(window))
 
 
 @router.get("/admin/settlement", response_model=Envelope[Settlement], summary="结算预览（只出比例，不出金额）")
@@ -520,6 +605,50 @@ def audit_page(
             ],
             total=store.count_audit(),
         )
+    )
+
+
+@router.get("/admin/audit/export", summary="导出审计流水（CSV，带操作人署名）")
+def export_audit(
+    admin: AdminDep,
+    ctx: CtxDep,
+    limit: int = Query(default=2000, ge=1, le=20000, description="最多导出多少条"),
+    action: str | None = Query(default=None, description="按动作过滤，如 work.decide"),
+) -> Response:
+    """审计导出给合规/事后复盘：谁、什么时候、哪个 IP/设备、干了什么。
+
+    IP/设备在库里只有哈希，导出后也拿不到真实 IP。
+    """
+    limiter.hit("admin", account_id=admin.accountId, ip_hash=ctx.ipHash)
+    rows = store.audit_page(limit=limit, action=action)
+    buffer = io.StringIO()
+    writer = csv.writer(buffer)
+    writer.writerow(["时间", "动作", "操作人", "对象", "结果", "说明", "IP哈希", "设备", "请求ID"])
+    for row in rows:
+        writer.writerow(
+            [
+                row.createdAt,
+                row.action,
+                row.actorId or "",
+                row.target or "",
+                "通过" if row.outcome == "ok" else "拒绝",
+                row.detail or "",
+                row.ipHash or "",
+                row.deviceId or "",
+                row.requestId or "",
+            ]
+        )
+    _audit(
+        ctx,
+        admin,
+        action="audit.export",
+        detail=f"导出 {len(rows)} 条" + (f" / 动作 {action}" if action else ""),
+    )
+    filename = f"vibe-2026-audit-{iso(now())[:10]}.csv"
+    return Response(
+        content="\ufeff" + buffer.getvalue(),
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )
 
 

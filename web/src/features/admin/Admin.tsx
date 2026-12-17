@@ -9,6 +9,8 @@ import styles from "./Admin.module.css";
  */
 
 const KEY = "vibe-admin-token";
+// 运营署名：多人共用同一个运营密钥，审计里靠它分清是谁动的手
+const ACTOR_KEY = "vibe-admin-actor";
 const API = "/api/v1/events/vibe-2026";
 
 type Envelope<T> = { data: T; error?: { code: string; message: string } };
@@ -43,6 +45,7 @@ const tabs: [Tab, string][] = [
 export function AdminPage() {
   const [token, setToken] = useState(() => localStorage.getItem(KEY) ?? "");
   const [secret, setSecret] = useState("");
+  const [actor, setActor] = useState(() => localStorage.getItem(ACTOR_KEY) ?? "");
   const [error, setError] = useState("");
   const [tab, setTab] = useState<Tab>("review");
 
@@ -52,12 +55,13 @@ export function AdminPage() {
       const response = await fetch(`${API}/admin/session`, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ secret }),
+        body: JSON.stringify({ secret, ...(actor.trim() ? { name: actor.trim() } : {}) }),
       });
       const body = await response.json();
       if (!response.ok || !body?.data?.token)
         throw new Error(body?.error?.message ?? "登录失败");
       localStorage.setItem(KEY, body.data.token);
+      if (body.data.actor) localStorage.setItem(ACTOR_KEY, body.data.actor);
       setToken(body.data.token);
       setSecret("");
     } catch (e) {
@@ -79,6 +83,12 @@ export function AdminPage() {
               value={secret}
               placeholder="运营密钥"
               onChange={(e) => setSecret(e.target.value)}
+              onKeyDown={(e) => e.key === "Enter" && void login()}
+            />
+            <input
+              value={actor}
+              placeholder="你的名字（写进审计，可留空）"
+              onChange={(e) => setActor(e.target.value)}
               onKeyDown={(e) => e.key === "Enter" && void login()}
             />
             <button className="btn" onClick={() => void login()} disabled={!secret}>
@@ -490,6 +500,120 @@ function Users() {
   );
 }
 
+function pad(n: number) {
+  return String(n).padStart(2, "0");
+}
+
+/** datetime-local 要的是本地时间 `YYYY-MM-DDTHH:mm`，不能直接用带时区的 ISO。 */
+function toLocalInput(iso: string) {
+  const date = new Date(iso);
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+function EventWindow() {
+  type Window = {
+    opensAt: string;
+    reallocateUntil: string;
+    closeAt: string;
+    awardsAt: string;
+    phase: string;
+    overridden: boolean;
+    defaults: Record<string, string>;
+  };
+  const [data, setData] = useState<Window | null>(null);
+  const [form, setForm] = useState<Record<string, string>>({});
+  const [note, setNote] = useState("");
+  const [armed, setArmed] = useState(false);
+
+  const load = useCallback(() => {
+    call<Window>("/admin/window")
+      .then((next) => {
+        setData(next);
+        setForm({
+          opensAt: toLocalInput(next.opensAt),
+          reallocateUntil: toLocalInput(next.reallocateUntil),
+          closeAt: toLocalInput(next.closeAt),
+          awardsAt: toLocalInput(next.awardsAt),
+        });
+      })
+      .catch((e: Error) => setNote(e.message));
+  }, []);
+  useEffect(load, [load]);
+
+  const labels: [string, string][] = [
+    ["opensAt", "开盘（此前只能看作品）"],
+    ["reallocateUntil", "锁仓（停调仓 + 隐藏排名）"],
+    ["closeAt", "截止（停止投票，进结算）"],
+    ["awardsAt", "放榜（公开排名）"],
+  ];
+
+  async function save() {
+    setNote("");
+    try {
+      const body: Record<string, string> = {};
+      for (const [key] of labels) body[key] = new Date(form[key]).toISOString();
+      const next = await call<Window>("/admin/window", {
+        method: "PATCH",
+        body: JSON.stringify(body),
+      });
+      setNote("已保存，10 秒内全进程生效（不用重启）");
+      setData(next);
+    } catch (e) {
+      setNote(e instanceof Error ? e.message : "保存失败");
+    }
+  }
+
+  async function reset() {
+    if (!armed) {
+      setArmed(true);
+      setNote("再点一次「确认恢复默认」才会执行");
+      return;
+    }
+    try {
+      const next = await call<Window>("/admin/window", {
+        method: "PATCH",
+        body: JSON.stringify({ reset: true }),
+      });
+      setData(next);
+      setArmed(false);
+      setNote("已回落到 env 默认值");
+      load();
+    } catch (e) {
+      setNote(e instanceof Error ? e.message : "恢复失败");
+    }
+  }
+
+  if (!data) return <p className={styles.hint}>{note || "加载中…"}</p>;
+  return (
+    <section className={styles.block}>
+      <h3>时间窗{data.overridden ? "（有后台覆盖）" : "（默认值）"}</h3>
+      <p className={styles.hint}>
+        改完立即生效、不用重启容器；四个点必须严格递增。当前阶段：{data.phase}
+      </p>
+      {labels.map(([key, label]) => (
+        <div className={styles.row} key={key}>
+          <span>{label}</span>
+          <input
+            type="datetime-local"
+            value={form[key] ?? ""}
+            onChange={(e) => setForm((prev) => ({ ...prev, [key]: e.target.value }))}
+          />
+          <span className={styles.hint}>默认 {data.defaults[key].slice(5, 16).replace("T", " ")}</span>
+        </div>
+      ))}
+      <div className={styles.row}>
+        <button className="btn" onClick={() => void save()}>
+          保存时间窗
+        </button>
+        <button className="btn alt" onClick={() => void reset()}>
+          {armed ? "确认恢复默认" : "恢复 env 默认"}
+        </button>
+      </div>
+      {note && <p className={styles.note}>{note}</p>}
+    </section>
+  );
+}
+
 function EventSwitch() {
   const [flags, setFlags] = useState<{
     tradingEnabled: boolean;
@@ -554,6 +678,7 @@ function EventSwitch() {
           更新快讯
         </button>
       </div>
+      <EventWindow />
     </Sect>
   );
 }
@@ -668,6 +793,7 @@ function Settle() {
 }
 
 function Audit() {
+  const [note, setNote] = useState("");
   const audit = useLoad<{
     items: {
       auditId: string;
@@ -679,11 +805,37 @@ function Audit() {
     }[];
     total: number;
   }>("/admin/audit?limit=100");
+  async function exportCsv() {
+    try {
+      const token = localStorage.getItem(KEY) ?? "";
+      const response = await fetch(`${API}/admin/audit/export?limit=2000`, {
+        headers: { authorization: `Bearer ${token}` },
+      });
+      if (!response.ok) throw new Error(`导出失败（${response.status}）`);
+      const blob = await response.blob();
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `vibe-2026-audit-${new Date().toISOString().slice(0, 10)}.csv`;
+      link.click();
+      URL.revokeObjectURL(url);
+      setNote("已下载 CSV（含操作人署名）");
+    } catch (e) {
+      setNote(e instanceof Error ? e.message : "导出失败");
+    }
+  }
+
   if (audit.error) return <Sect error={audit.error} onRetry={audit.reload} />;
   if (!audit.data) return <p className={styles.hint}>加载中…</p>;
   return (
     <Sect>
       <p className={styles.hint}>共 {audit.data.total} 条，最近 100 条。</p>
+      <div className={styles.row}>
+        <button className="btn" onClick={() => void exportCsv()}>
+          导出 CSV（最多 2000 条）
+        </button>
+        {note && <span className={styles.note}>{note}</span>}
+      </div>
       <table className={styles.table}>
         <thead>
           <tr>

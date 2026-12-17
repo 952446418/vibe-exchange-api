@@ -57,6 +57,8 @@ class Store:
         self.devices: dict[str, set[str]] = {}
         # 外部身份 (provider, external_id) → 绑定记录，指向我们自己的 uid
         self.identities: dict[tuple[str, str], UserIdentityRecord] = {}
+        # 运行期可改配置（活动时间窗等），键 → 字符串值
+        self.settings: dict[str, str] = {}
         self.user_events: list[UserEventRecord] = []
         self.idempotency: dict[str, object] = {}
         # 日期 → 当日 12:00 快照（内存实现只用于演示，重启即丢）
@@ -281,6 +283,15 @@ class Store:
         }
 
     # —— 审计 ——
+
+    def get_setting(self, key: str) -> str | None:
+        return self.settings.get(key)
+
+    def put_setting(self, key: str, value: str) -> None:
+        self.settings[key] = value
+
+    def delete_setting(self, key: str) -> None:
+        self.settings.pop(key, None)
 
     def add_audit(self, record: AuditRecord) -> AuditRecord:
         self.audit.insert(0, record)

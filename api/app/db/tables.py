@@ -268,6 +268,20 @@ __all__ = [
 ]
 
 
+class SettingRow(Base):
+    """运行期可改的配置（键值对）。
+
+    只放运营需要在活动期间改、又不想重启的东西：目前是四个时间点。
+    读的时候加进程内 10 秒缓存，改完最多 10 秒全进程生效。
+    """
+
+    __tablename__ = "event_settings"
+
+    k: Mapped[str] = mapped_column(String(64), primary_key=True)
+    v: Mapped[str] = mapped_column(Text)
+    updated_at: Mapped[str] = mapped_column(String(40))
+
+
 class DeviceBindingRow(Base):
     """设备指纹 ↔ 用户 多对多。
 

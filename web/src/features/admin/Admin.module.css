@@ -164,3 +164,15 @@
     flex: 1 0 100%;
   }
 }
+
+/* 活动开关页里的时间窗分区：跟上面的开关行留出距离 */
+.block {
+  margin-top: 18px;
+  padding-top: 14px;
+  border-top: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.block h3 {
+  margin: 0 0 6px;
+  font-size: 15px;
+}

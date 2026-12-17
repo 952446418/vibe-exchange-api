@@ -73,8 +73,18 @@ def _sign(payload: str) -> str:
     return _b64(hmac.new(secret(), payload.encode(), hashlib.sha256).digest())
 
 
-def issue(account_id: str, *, admin: bool = False, ttl: int = DEFAULT_TTL) -> tuple[str, int]:
-    """签发令牌，返回 (token, 过期时间戳)。"""
+def issue(
+    account_id: str,
+    *,
+    admin: bool = False,
+    ttl: int = DEFAULT_TTL,
+    name: str | None = None,
+) -> tuple[str, int]:
+    """签发令牌，返回 (token, 过期时间戳)。
+
+    `name` 只给后台令牌用：同一个运营密钥多人共用，审计里需要分清是谁动的手。
+    名字只是「自称」，跟着令牌走，改不了历史记录。
+    """
     now_ts = int(time.time())
     ttl = max(60, min(int(ttl), MAX_TTL))
     payload = {
@@ -84,6 +94,8 @@ def issue(account_id: str, *, admin: bool = False, ttl: int = DEFAULT_TTL) -> tu
         "exp": now_ts + ttl,
         "ver": 1,
     }
+    if admin and name:
+        payload["adm_name"] = name.strip()[:24]
     body = _b64(json.dumps(payload, separators=(",", ":"), sort_keys=True).encode())
     return f"{VERSION}.{body}.{_sign(body)}", payload["exp"]
 

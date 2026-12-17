@@ -22,6 +22,7 @@ os.environ.setdefault("DATABASE_URL", "sqlite+pysqlite:///:memory:")
 os.environ.setdefault("VIBE_SNAPSHOT_ENABLED", "0")
 
 from app.config import runtime_flags  # noqa: E402
+from app.domain import window as window_domain  # noqa: E402
 from app.domain.clock import set_clock  # noqa: E402
 from app.main import create_app  # noqa: E402
 from app.security.ratelimit import limiter  # noqa: E402
@@ -35,12 +36,14 @@ LOCKED = "2026-12-29T10:00:00+08:00"
 @pytest.fixture(autouse=True)
 def clean_state():
     store.reset()
+    window_domain.invalidate()
     limiter.reset()
     runtime_flags.reset()
     set_clock(VOTING)
     yield
     set_clock(None)
     store.reset()
+    window_domain.invalidate()
     limiter.reset()
     runtime_flags.reset()
 
