@@ -28,6 +28,10 @@ from app.schemas import (
     RiskPage,
     RiskRow,
     Settlement,
+    UserEventPage,
+    UserEventRow,
+    UserPage,
+    UserRow,
     WorkDecisionRequest,
     WorkDecisionResult,
 )
@@ -201,6 +205,77 @@ def risk_page(
                     createdAt=inv.createdAt,
                 )
                 for inv in rows[:limit]
+            ],
+            total=len(rows),
+        )
+    )
+
+
+@router.get("/admin/users", response_model=Envelope[UserPage], summary="用户列表（含行为聚合，做分析用）")
+def users_page(
+    admin: AdminDep,
+    ctx: CtxDep,
+    q: str | None = Query(default=None, description="按昵称或 uid 模糊查"),
+    source: str | None = Query(default=None, description="sso / local / dev"),
+    flagged: bool = Query(default=False, description="只看命中过风控的用户"),
+    limit: int = Query(default=100, ge=1, le=500),
+) -> Envelope[UserPage]:
+    limiter.hit("admin", account_id=admin.accountId, ip_hash=ctx.ipHash)
+    keyword = (q or "").strip().lower()
+    rows = []
+    for account in store.accounts.values():
+        if source and account.source != source:
+            continue
+        if flagged and not account.riskFlags:
+            continue
+        if keyword and keyword not in account.nickname.lower() and keyword not in account.accountId.lower():
+            continue
+        stats = store.user_stats(account.accountId)
+        rows.append(
+            UserRow(
+                accountId=account.accountId,
+                nickname=account.nickname,
+                source=account.source,
+                status=account.status,
+                balance=account.balance,
+                investedWorks=stats["investedWorks"],
+                votesCast=stats["votesCast"],
+                riskFlags=account.riskFlags,
+                deviceId=account.deviceId,
+                createdAt=account.createdAt,
+                lastSeenAt=account.lastSeenAt,
+            )
+        )
+    rows.sort(key=lambda row: (-row.votesCast, row.createdAt))
+    return Envelope(data=UserPage(items=rows[:limit], total=len(rows)))
+
+
+@router.get("/admin/events", response_model=Envelope[UserEventPage], summary="用户行为事件流（分析底座）")
+def events_page(
+    admin: AdminDep,
+    ctx: CtxDep,
+    uid: str | None = Query(default=None),
+    event_type: str | None = Query(default=None, description="如 user.register / user.login / vote.invest"),
+    limit: int = Query(default=100, ge=1, le=500),
+) -> Envelope[UserEventPage]:
+    limiter.hit("admin", account_id=admin.accountId, ip_hash=ctx.ipHash)
+    rows = [
+        event
+        for event in store.user_events
+        if (not uid or event.uid == uid) and (not event_type or event.type == event_type)
+    ]
+    return Envelope(
+        data=UserEventPage(
+            items=[
+                UserEventRow(
+                    uid=event.uid,
+                    type=event.type,
+                    payload=event.payload,
+                    deviceId=event.deviceId,
+                    requestId=event.requestId,
+                    createdAt=event.createdAt,
+                )
+                for event in rows[:limit]
             ],
             total=len(rows),
         )

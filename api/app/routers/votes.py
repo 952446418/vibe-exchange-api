@@ -131,6 +131,12 @@ def invest(
         )
         account.riskFlags = sorted(set(account.riskFlags) | set(flags))
     _ = investment
+    store.add_event(
+        account.accountId,
+        "vote.invest",
+        payload={"workId": workId, "amount": amount, "flags": flags},
+        ctx=ctx,
+    )
 
     result = InvestResult(
         balance=account.balance,

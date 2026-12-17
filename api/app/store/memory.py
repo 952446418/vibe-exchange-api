@@ -18,6 +18,8 @@ from app.models import (
     ReviewRecord,
     ShareClaimRecord,
     ShareIntentRecord,
+    UserEventRecord,
+    UserIdentityRecord,
     WorkRecord,
 )
 from app.schemas import Holding, PublicWorkStatus, ReviewRow, Work, WorkAdmin
@@ -67,6 +69,9 @@ class Store:
         self.audit: list[AuditRecord] = []
         # 设备指纹 → 账号集合，用于查「一台设备开了几个号」
         self.devices: dict[str, set[str]] = {}
+        # 外部身份 (provider, external_id) → 绑定记录，指向我们自己的 uid
+        self.identities: dict[tuple[str, str], UserIdentityRecord] = {}
+        self.user_events: list[UserEventRecord] = []
         self.idempotency: dict[str, object] = {}
         self._seed()
 
@@ -100,26 +105,192 @@ class Store:
         *,
         device_id: str | None = None,
         ip_hash: str | None = None,
+        source: str = "local",
+        avatar_url: str | None = None,
     ) -> AccountRecord:
         record = self.accounts.get(account_id)
         if record is None:
             record = AccountRecord(
                 accountId=account_id,
                 nickname=nickname or f"投资人{account_id[-4:]}",
-                avatarUrl=None,
+                avatarUrl=avatar_url,
                 balance=event_config.initial_notes * event_config.note_value,
                 reallocationsUsed=0,
                 createdAt=iso(now()),
                 deviceId=device_id,
                 ipHash=ip_hash,
+                source=source,  # type: ignore[arg-type]
+                lastSeenAt=iso(now()),
             )
             self.accounts[account_id] = record
             if device_id:
+                self.devices.setdefault(device_id, set()).add(account_id)
+        else:
+            if nickname and record.nickname != nickname:
+                record.nickname = nickname
+            if avatar_url and not record.avatarUrl:
+                record.avatarUrl = avatar_url
+            if device_id and record.deviceId is None:
+                record.deviceId = device_id
                 self.devices.setdefault(device_id, set()).add(account_id)
         return record
 
     def accounts_on_device(self, device_id: str) -> set[str]:
         return set(self.devices.get(device_id, set()))
+
+    # —— 用户身份（我们自己的 uid ←→ 外部身份）——
+
+    def uid_for_identity(self, provider: str, external_id: str) -> str | None:
+        record = self.identities.get((provider, external_id))
+        if record is None:
+            return None
+        return record.uid if record.uid in self.accounts else None
+
+    def bind_identity(
+        self,
+        uid: str,
+        provider: str,
+        external_id: str,
+        nickname: str | None = None,
+    ) -> UserIdentityRecord:
+        stamp = iso(now())
+        key = (provider, external_id)
+        record = self.identities.get(key)
+        if record is None:
+            record = UserIdentityRecord(
+                uid=uid,
+                provider=provider,
+                externalId=external_id,
+                nickname=nickname,
+                createdAt=stamp,
+                lastUsedAt=stamp,
+            )
+            self.identities[key] = record
+        else:
+            record.lastUsedAt = stamp
+            if nickname:
+                record.nickname = nickname
+        return record
+
+    def identities_of(self, uid: str) -> list[UserIdentityRecord]:
+        return [row for row in self.identities.values() if row.uid == uid]
+
+    def ensure_user(
+        self,
+        *,
+        nickname: str,
+        source: str,
+        device_id: str | None = None,
+        ip_hash: str | None = None,
+        avatar_url: str | None = None,
+    ) -> AccountRecord:
+        """开一个新用户：uid 由我们自己生成，与外部 id 无关。"""
+        uid = f"u-{uuid.uuid4().hex[:12]}"
+        return self.account(
+            uid,
+            nickname,
+            device_id=device_id,
+            ip_hash=ip_hash,
+            source=source,  # type: ignore[arg-type]
+            avatar_url=avatar_url,
+        )
+
+    def touch_user(self, uid: str) -> None:
+        record = self.accounts.get(uid)
+        if record is not None:
+            record.lastSeenAt = iso(now())
+
+    def merge_users(self, keep_uid: str, drop_uid: str) -> AccountRecord:
+        """把 drop 合并进 keep：身份、持仓、投票、评语、发钞记录全部迁移。
+
+        余额口径：两个人各自领过一份初始 3 张，合并后只保留一份，
+        否则「先本地注册、再绑主站」就能白拿两份额度。
+        """
+        keep = self.accounts[keep_uid]
+        drop = self.accounts[drop_uid]
+        if keep_uid == drop_uid or drop_uid not in self.accounts:
+            return keep
+
+        grant = event_config.initial_notes * event_config.note_value
+        duplicate_grant = grant if (keep.initialGranted and drop.initialGranted) else 0
+
+        keep.balance = max(0, keep.balance + drop.balance - duplicate_grant)
+        keep.reallocationsUsed = max(keep.reallocationsUsed, drop.reallocationsUsed)
+        keep.riskFlags = sorted(set(keep.riskFlags) | set(drop.riskFlags))
+        if drop.status == "frozen":
+            keep.status = "frozen"
+        keep.createdAt = min(keep.createdAt, drop.createdAt)
+        keep.lastSeenAt = max(filter(None, [keep.lastSeenAt, drop.lastSeenAt]), default=None)
+
+        for (owner, work_id), amount in list(self.holdings.items()):
+            if owner != drop_uid:
+                continue
+            del self.holdings[(owner, work_id)]
+            self.set_holding(keep_uid, work_id, self.holding(keep_uid, work_id) + amount)
+
+        for record in self.investments:
+            if record.accountId == drop_uid:
+                record.accountId = keep_uid
+        for record in self.reviews:
+            if record.accountId == drop_uid:
+                record.accountId = keep_uid
+        for claim in self.share_claims:
+            if claim.accountId == drop_uid:
+                claim.accountId = keep_uid
+        for intent in self.share_intents.values():
+            if intent.accountId == drop_uid:
+                intent.accountId = keep_uid
+        for key, identity in self.identities.items():
+            if identity.uid == drop_uid:
+                identity.uid = keep_uid
+
+        drop_devices = [device for device, uids in self.devices.items() if drop_uid in uids]
+        for device in drop_devices:
+            self.devices[device].discard(drop_uid)
+            self.devices[device].add(keep_uid)
+
+        del self.accounts[drop_uid]
+        return keep
+
+    # —— 用户事件（分析用）——
+
+    def add_event(
+        self,
+        uid: str,
+        event_type: str,
+        *,
+        payload: dict[str, object] | None = None,
+        ctx=None,
+    ) -> UserEventRecord:
+        record = UserEventRecord(
+            eventId=str(uuid.uuid4()),
+            uid=uid,
+            type=event_type,
+            payload=payload,
+            ipHash=getattr(ctx, "ipHash", None),
+            deviceId=getattr(ctx, "deviceId", None),
+            userAgent=getattr(ctx, "userAgent", None),
+            requestId=getattr(ctx, "requestId", None),
+            createdAt=iso(now()),
+        )
+        self.user_events.insert(0, record)
+        if len(self.user_events) > 20000:
+            del self.user_events[20000:]
+        return record
+
+    def user_stats(self, uid: str) -> dict[str, int]:
+        return {
+            "investedWorks": self.distinct_holdings(uid),
+            "votesCast": sum(
+                1 for inv in self.investments if inv.accountId == uid and inv.status == "valid"
+            ),
+            "notesSpent": sum(
+                inv.amount for inv in self.investments if inv.accountId == uid and inv.status == "valid"
+            ),
+            "reviewsWritten": sum(1 for row in self.reviews if row.accountId == uid),
+            "sharesClaimed": sum(1 for row in self.share_claims if row.accountId == uid),
+            "worksSubmitted": sum(1 for work in self.works.values() if work.authorId == uid),
+        }
 
     # —— 审计 ——
 

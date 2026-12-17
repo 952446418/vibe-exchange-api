@@ -28,7 +28,9 @@
 
 - 公开接口（`/market`、`/rankings`、`/works`、`/works/{id}`）不得返回票数、金额、`rejectReason`、`haltedReason`。
 - 需要这些字段的只有后台接口，用 `WorkAdmin` 而不是 `Work`。
-- 活动侧不存账号密码、不存会话；`accountId` 只是对主站账号的引用。
+- 活动侧不存账号密码、不存第三方会话；**`accountId` 是我们自己的 uid**（`event_users.uid`），主站账号只是 `event_user_identities` 里的一条绑定。
+- 身份相关的新代码一律走 `app/security/sso.py` 的适配层，不要在路由里直接解析主站票据。
+- 合并账号只看 `store.merge_users()`：余额、额度、风控标记的去重规则都在那里，别在别处再写一遍。
 
 ## 错误码
 

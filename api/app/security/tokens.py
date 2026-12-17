@@ -89,11 +89,17 @@ def issue(account_id: str, *, admin: bool = False, ttl: int = DEFAULT_TTL) -> tu
 
 
 def verify(token: str) -> dict[str, Any]:
+    return verify_with(token, secret())
+
+
+def verify_with(token: str, key: bytes) -> dict[str, Any]:
+    """用指定密钥验签：活动 token 用本仓密钥，主站 ticket 用共享密钥。"""
     parts = token.split(".")
     if len(parts) != 3 or parts[0] != VERSION:
         raise need_login()
     body, signature = parts[1], parts[2]
-    if not hmac.compare_digest(_sign(body), signature):
+    expected = _b64(hmac.new(key, body.encode(), hashlib.sha256).digest())
+    if not hmac.compare_digest(expected, signature):
         raise need_login()
     try:
         payload = json.loads(_unb64(body))

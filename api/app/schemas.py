@@ -276,6 +276,73 @@ class RegisterRequest(BaseModel):
     deviceId: str | None = None
 
 
+class SsoLoginRequest(BaseModel):
+    """主站统一登录票据。开发期接受 `mock:<主站id>:<昵称>`。"""
+
+    ticket: str = ""
+
+
+class BindRequest(BaseModel):
+    ticket: str = ""
+
+
+class UserProfile(BaseModel):
+    """我们自己的用户视图：身份、钱包、行为统计一次给全，前端「我的」直接用。"""
+
+    accountId: str
+    nickname: str
+    avatarUrl: str | None = None
+    source: Literal["sso", "local", "dev"]
+    status: Literal["active", "frozen"]
+    balance: int
+    riskFlags: list[str]
+    # 身份绑定来源，只暴露 provider，不暴露外部 id
+    identities: list[str]
+    createdAt: str
+    lastSeenAt: str | None = None
+    investedWorks: int
+    votesCast: int
+    notesSpent: int
+    reviewsWritten: int
+    sharesClaimed: int
+    worksSubmitted: int
+
+
+class UserRow(BaseModel):
+    accountId: str
+    nickname: str
+    source: Literal["sso", "local", "dev"]
+    status: Literal["active", "frozen"]
+    balance: int
+    investedWorks: int
+    votesCast: int
+    riskFlags: list[str]
+    deviceId: str | None = None
+    createdAt: str
+    lastSeenAt: str | None = None
+
+
+class UserPage(BaseModel):
+    items: list[UserRow]
+    total: int
+
+
+class UserEventRow(BaseModel):
+    """行为事件流：给数据分析/排查用，不是业务接口。"""
+
+    uid: str
+    type: str
+    payload: dict[str, object] | None = None
+    deviceId: str | None = None
+    requestId: str | None = None
+    createdAt: str
+
+
+class UserEventPage(BaseModel):
+    items: list[UserEventRow]
+    total: int
+
+
 # —— 风控与审计（后台）——
 
 

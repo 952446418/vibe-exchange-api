@@ -46,7 +46,12 @@ UPLOAD_BODY_LIMIT = 8 * 1024 * 1024
 OPERATION_IDS: dict[tuple[str, str], str] = {
     ("GET", "/health"): "health",
     ("POST", "/api/v1/events/{eventId}/auth/session"): "authSession",
+    ("POST", "/api/v1/events/{eventId}/auth/sso"): "ssoLogin",
+    ("POST", "/api/v1/events/{eventId}/auth/bind"): "bindIdentity",
     ("POST", "/api/v1/events/{eventId}/auth/register"): "registerAccount",
+    ("GET", "/api/v1/events/{eventId}/me"): "me",
+    ("GET", "/api/v1/events/{eventId}/admin/users"): "adminUsers",
+    ("GET", "/api/v1/events/{eventId}/admin/events"): "adminEvents",
     ("POST", "/api/v1/events/{eventId}/share/intents"): "createShareIntent",
     ("GET", "/api/v1/events/{eventId}/admin/audit"): "auditLog",
     ("GET", "/api/v1/events/{eventId}/admin/risk"): "riskList",

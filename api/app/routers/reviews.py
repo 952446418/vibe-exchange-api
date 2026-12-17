@@ -38,4 +38,5 @@ def create_review(
     record = store.add_review(
         account_id=account.accountId, work_id=workId, comment=comment, idempotency_key=key
     )
+    store.add_event(account.accountId, "review.write", payload={"workId": workId}, ctx=ctx)
     return Envelope(data=ReviewCreated(reviewId=record.reviewId, status=record.status))

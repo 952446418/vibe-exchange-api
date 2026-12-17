@@ -36,7 +36,12 @@ class WorkRecord(BaseModel):
 
 
 class AccountRecord(BaseModel):
-    """活动侧账户：只引用主站账号 id，不存密码、不存会话。"""
+    """活动侧用户：**accountId 就是我们自己的 uid**，全站主键。
+
+    主站账号、设备指纹、邀请码都只是挂在它上面的身份绑定（见 UserIdentityRecord），
+    所以：登录方式可以换、可以多来源，但用户与我们自己的数据（余额/持仓/行为）不搬家。
+    不存密码、不存第三方会话。
+    """
 
     accountId: str
     nickname: str
@@ -51,6 +56,39 @@ class AccountRecord(BaseModel):
     # active=正常，frozen=命中风控暂停投票（金额保留，可人工解冻）
     status: Literal["active", "frozen"] = "active"
     riskFlags: list[str] = []
+    # 这个用户是怎么来的：主站统一登录 / 活动内注册 / 开发用身份
+    source: Literal["sso", "local", "dev"] = "local"
+    # 初始 3 张只发一次，合并账号时用这个字段去重
+    initialGranted: bool = True
+    lastSeenAt: str | None = None
+
+
+class UserIdentityRecord(BaseModel):
+    """外部身份绑定：provider + external_id 唯一指向一个 uid。
+
+    provider 取值：`linkgen`（主站统一登录）、`device`（设备指纹）、`invite`（邀请码归因）。
+    """
+
+    uid: str
+    provider: str
+    externalId: str
+    nickname: str | None = None
+    createdAt: str
+    lastUsedAt: str | None = None
+
+
+class UserEventRecord(BaseModel):
+    """用户行为事件：做数据分析和漏斗用，不参与业务规则。"""
+
+    eventId: str
+    uid: str
+    type: str
+    payload: dict[str, object] | None = None
+    ipHash: str | None = None
+    deviceId: str | None = None
+    userAgent: str | None = None
+    requestId: str | None = None
+    createdAt: str
 
 
 class InvestmentRecord(BaseModel):

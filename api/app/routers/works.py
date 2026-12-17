@@ -113,6 +113,12 @@ def create_work(
         createdAt=iso(now()),
     )
     store.works[record.workId] = record
+    store.add_event(
+        account.accountId,
+        "work.submit",
+        payload={"workId": record.workId, "number": record.number},
+        ctx=ctx,
+    )
 
     result = CreateWorkResult(
         workId=record.workId, number=record.number, status=public_status(record.status)

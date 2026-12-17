@@ -89,6 +89,7 @@ def claim_share(
         raise invalid("分享凭证无效、已使用或已过期", "SHARE_INTENT_INVALID")
 
     store.add_share_claim(account_id=account.accountId, notes=1)
+    store.add_event(account.accountId, "share.claim", payload={"intentId": intent.intentId}, ctx=ctx)
     account.balance += event_config.note_value
     store.add_audit(
         AuditRecord(
