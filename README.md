@@ -132,7 +132,7 @@ npm run check
 - 分享发钞两段式：`POST /share/intents` 拿凭证 → `POST /share/claims` 核销，同一张不能重放；**只在投票期放行**（开盘前、锁仓后都 409，否则早注册的人能靠分享提前攒票抢跑）
 - 内容安全（`api/app/domain/moderation.py`）：评语、作品名、作品介绍挡三类文本——联系方式导流、刷票/代投黑话、粗俗辱骂，命中即 400 `CONTENT_BLOCKED`；作品名限 40 字、介绍限 800 字
 - 限流按动作分类，超限 `429` + `Retry-After`；多 worker 用 `RATE_LIMIT_BACKEND=redis`（compose 已配）
-- 后台每个改状态的写操作都进 `GET /admin/audit`
+- 后台每个改状态的写操作都进 `GET /admin/audit`；停牌作品从 `current_settlement()` 里被过滤，结算与导出只算 `listed`
 
 ## 运营工具：榜单快照、大盘缓存、发奖名单
 
@@ -168,8 +168,10 @@ VIBE_CLOCK=2026-12-29T13:00:00+08:00 scripts/drill.sh   # 锁仓期：榜单隐�
 
 | 页签 | 能做什么 | 背后接口 |
 | --- | --- | --- |
-| 作品审核 | 待审作品通过/驳回、一键测演示地址可达、评语隐藏/恢复 | `POST /admin/works/{id}/review`、`GET /admin/works/{id}/link-check`、`POST /admin/reviews/{id}` |
+| 作品审核 | 待审作品通过/驳回、一键测演示地址可达、评语隐藏/恢复、在架作品停牌 | `POST /admin/works/{id}/review`、`GET /admin/works/{id}/link-check`、`POST /admin/reviews/{id}` |
 | 可疑投票 | 看命中风控信号的投票，一键剔除（票退榜、钱退回） | `GET /admin/risk`、`POST /admin/investments/{id}/exclude` |
+| 用户与封停 | 全部活动账号（来源/余额/已投票数/风控标记），一键冻结或解冻；只停继续投票、写评语、投稿，已投的票不动 | `GET /admin/users`、`POST /admin/users/{accountId}/status` |
+| 作品停牌 | 在架作品一键停牌，立刻停止注资、退出榜单与结算（票不退）；复核完恢复回榜 | `GET /admin/works?status=`、`POST /admin/works/{workId}/status` |
 | 活动开关 | 读/改交易开关、放榜、今日快讯 | `GET /admin/event`、`PATCH /admin/event` |
 | 结算与快照 | 结算比例预览、按奖金池下载 CSV、补打/查看每日快照 | `GET /admin/settlement`、`GET /admin/settlement/export`、`GET/POST /admin/snapshots` |
 | 审计流水 | 最近 100 条写操作 | `GET /admin/audit` |

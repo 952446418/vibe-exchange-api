@@ -525,6 +525,38 @@ class ModerationResult(BaseModel):
     status: Literal["published", "hidden"]
 
 
+class AdminWorkPage(BaseModel):
+    items: list[WorkAdmin]
+    total: int
+
+
+class WorkStatusRequest(BaseModel):
+    """运营手动改作品状态：只允许在「上架」和「停牌」之间切。
+
+    驳回走审核接口（要带原因给创作者），这里不重复提供。
+    """
+
+    status: Literal["listed", "halted"] = "halted"
+    reason: str | None = None
+
+
+class WorkStatusResult(BaseModel):
+    workId: str
+    status: WorkStatus
+    haltedReason: str | None = None
+
+
+class AccountStatusRequest(BaseModel):
+    status: Literal["active", "frozen"] = "frozen"
+    reason: str | None = None
+
+
+class AccountStatusResult(BaseModel):
+    accountId: str
+    status: Literal["active", "frozen"]
+    balance: int
+
+
 class EventPatchRequest(BaseModel):
     tradingEnabled: bool | None = None
     awardsPublished: bool | None = None

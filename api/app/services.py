@@ -13,6 +13,8 @@ def current_settlement() -> Settlement:
             works=[
                 RankedWork(workId=work.workId, votes=store.votes_for(work.workId))
                 for work in store.list_works()
+                # 停牌/驳回的作品不参与结算：票还在，但复核对完才回榜
+                if work.status == "listed"
             ],
             holdings=[
                 HoldingRow(accountId=account_id, workId=work_id, amount=amount)

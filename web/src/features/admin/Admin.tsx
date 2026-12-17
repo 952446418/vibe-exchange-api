@@ -30,10 +30,11 @@ async function call<T>(path: string, init?: RequestInit): Promise<T> {
   return body.data;
 }
 
-type Tab = "review" | "risk" | "event" | "settle" | "audit";
+type Tab = "review" | "risk" | "users" | "event" | "settle" | "audit";
 const tabs: [Tab, string][] = [
   ["review", "作品审核"],
   ["risk", "可疑投票"],
+  ["users", "用户与封停"],
   ["event", "活动开关"],
   ["settle", "结算与快照"],
   ["audit", "审计流水"],
@@ -116,6 +117,7 @@ export function AdminPage() {
       </nav>
       {tab === "review" && <Review />}
       {tab === "risk" && <Risk />}
+      {tab === "users" && <Users />}
       {tab === "event" && <EventSwitch />}
       {tab === "settle" && <Settle />}
       {tab === "audit" && <Audit />}
@@ -146,6 +148,7 @@ type WorkAdmin = {
   author: string;
   demoUrl: string;
   status?: string;
+  haltedReason?: string | null;
 };
 
 function Review() {
@@ -231,6 +234,8 @@ function Review() {
         ))}
       </ul>
 
+      <LiveWorks />
+
       <h2>最新评语（{queue.data.reviews.length}）</h2>
       <ul className={styles.list}>
         {queue.data.reviews.map((row) => (
@@ -249,6 +254,80 @@ function Review() {
         ))}
       </ul>
     </Sect>
+  );
+}
+
+function LiveWorks() {
+  const listed = useLoad<{ items: WorkAdmin[]; total: number }>("/admin/works?status=listed");
+  const halted = useLoad<{ items: WorkAdmin[]; total: number }>("/admin/works?status=halted");
+  const [note, setNote] = useState("");
+
+  async function toggle(workId: string, next: "listed" | "halted") {
+    const reason =
+      next === "halted" ? prompt("停牌原因（内部记录用）") ?? "运营停牌复核" : null;
+    try {
+      await call(`/admin/works/${workId}/status`, {
+        method: "POST",
+        body: JSON.stringify({ status: next, reason }),
+      });
+      setNote(next === "halted" ? "已停牌：停止注资、退出榜单与结算" : "已恢复上架");
+      listed.reload();
+      halted.reload();
+    } catch (e) {
+      setNote(e instanceof Error ? e.message : "操作失败");
+    }
+  }
+
+  return (
+    <>
+      <h2>在架作品（{listed.data?.total ?? 0}）</h2>
+      <p className={styles.hint}>
+        停牌会立刻停止注资、退出榜单与结算，票不退；复核完点恢复就回榜。
+      </p>
+      {note && <p className={styles.note}>{note}</p>}
+      <ul className={styles.list}>
+        {(listed.data?.items ?? []).map((work) => (
+          <li key={work.workId}>
+            <div>
+              <b>
+                {work.number} {work.title}
+              </b>
+              <small>
+                {work.author}
+              </small>
+            </div>
+            <div className={styles.acts}>
+              <button className="btn alt" onClick={() => void toggle(work.workId, "halted")}>
+                停牌
+              </button>
+            </div>
+          </li>
+        ))}
+      </ul>
+
+      {!!halted.data?.items.length && (
+        <>
+          <h2>已停牌（{halted.data.total}）</h2>
+          <ul className={styles.list}>
+            {halted.data.items.map((work) => (
+              <li key={work.workId}>
+                <div>
+                  <b>
+                    {work.number} {work.title}
+                  </b>
+                  <small>{work.haltedReason ?? "停牌复核中"}</small>
+                </div>
+                <div className={styles.acts}>
+                  <button className="btn" onClick={() => void toggle(work.workId, "listed")}>
+                    恢复上架
+                  </button>
+                </div>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+    </>
   );
 }
 
@@ -312,6 +391,79 @@ function Risk() {
                   剔除
                 </button>
               )}
+            </div>
+          </li>
+        ))}
+      </ul>
+    </Sect>
+  );
+}
+
+type UserRowItem = {
+  accountId: string;
+  nickname: string;
+  source: "sso" | "local" | "dev";
+  status: "active" | "frozen";
+  balance: number;
+  investedWorks: number;
+  votesCast: number;
+  riskFlags: string[];
+  deviceId: string | null;
+  createdAt: string;
+};
+
+function Users() {
+  const users = useLoad<{ items: UserRowItem[]; total: number }>("/admin/users?limit=200");
+  const [note, setNote] = useState("");
+  if (users.error) return <Sect error={users.error} onRetry={users.reload} />;
+  if (!users.data) return <p className={styles.hint}>加载中…</p>;
+
+  async function toggle(row: UserRowItem) {
+    const next = row.status === "frozen" ? "active" : "frozen";
+    if (next === "frozen" && !confirm(`冻结 ${row.nickname}？冻结后不能再投票、写评语、投稿，已投的票保留。`))
+      return;
+    try {
+      await call(`/admin/users/${row.accountId}/status`, {
+        method: "POST",
+        body: JSON.stringify({
+          status: next,
+          reason: next === "frozen" ? "运营手动封停" : "解除封停",
+        }),
+      });
+      setNote(next === "frozen" ? `已冻结 ${row.nickname}` : `已解冻 ${row.nickname}`);
+      users.reload();
+    } catch (e) {
+      setNote(e instanceof Error ? e.message : "操作失败");
+    }
+  }
+
+  return (
+    <Sect>
+      {note && <p className={styles.note}>{note}</p>}
+      <p className={styles.hint}>
+        共 {users.data.total} 个账号。冻结只停「继续作恶」的能力，已投的票要不要退，去「可疑投票」单条剔除。
+      </p>
+      {!users.data.items.length && <p className={styles.hint}>还没有用户进入活动。</p>}
+      <ul className={styles.list}>
+        {users.data.items.map((row) => (
+          <li key={row.accountId}>
+            <div>
+              <b>
+                {row.nickname} · {row.balance} 票
+                {row.status === "frozen" && " · 已冻结"}
+              </b>
+              <small>
+                {row.accountId} · {row.source} · 投了 {row.votesCast} 票 / {row.investedWorks} 件
+                {row.riskFlags.length ? ` · ${row.riskFlags.join(" / ")}` : ""}
+              </small>
+            </div>
+            <div className={styles.acts}>
+              <button
+                className={row.status === "frozen" ? "btn" : "btn alt"}
+                onClick={() => void toggle(row)}
+              >
+                {row.status === "frozen" ? "解冻" : "冻结"}
+              </button>
             </div>
           </li>
         ))}

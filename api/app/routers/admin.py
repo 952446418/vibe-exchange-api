@@ -24,10 +24,13 @@ from app.domain.snapshot import take_snapshot as take_snapshot_now
 from app.errors import conflict, forbidden, invalid, not_found
 from app.models import AuditRecord
 from app.schemas import (
+    AccountStatusRequest,
+    AccountStatusResult,
     AdminLoginRequest,
     AdminSession,
     LinkCheckResult,
     AdminReviewQueue,
+    AdminWorkPage,
     AuditPage,
     AuditRow,
     Envelope,
@@ -48,6 +51,8 @@ from app.schemas import (
     UserRow,
     WorkDecisionRequest,
     WorkDecisionResult,
+    WorkStatusRequest,
+    WorkStatusResult,
 )
 from app.security import tokens
 from app.security.context import CtxDep
@@ -146,6 +151,88 @@ def decide_work(
         detail=f"{before} -> {record.status}：{record.rejectReason or '通过'}",
     )
     return Envelope(data=WorkDecisionResult(workId=record.workId, status=record.status))
+
+
+@router.get("/admin/works", response_model=Envelope[AdminWorkPage], summary="作品列表（可按状态筛，含驳回/停牌原因）")
+def list_admin_works(
+    admin: AdminDep,
+    ctx: CtxDep,
+    status: str | None = Query(default=None, pattern="^(pending|listed|rejected|halted)$"),
+    limit: int = Query(default=200, ge=1, le=500),
+) -> Envelope[AdminWorkPage]:
+    """公开接口只给 listed，停牌和驳回的作品运营得能自己看见，否则没法恢复。"""
+    limiter.hit("admin", account_id=admin.accountId, ip_hash=ctx.ipHash)
+    rows = store.list_works(status=status)
+    rows.sort(key=lambda work: work.number)
+    return Envelope(
+        data=AdminWorkPage(items=[admin_work(work) for work in rows[:limit]], total=len(rows))
+    )
+
+
+@router.post("/admin/works/{workId}/status", response_model=Envelope[WorkStatusResult], summary="作品停牌 / 恢复上架")
+def set_work_status(
+    workId: str, payload: WorkStatusRequest, admin: AdminDep, ctx: CtxDep
+) -> Envelope[WorkStatusResult]:
+    """停牌 = 停止注资、退出榜单与结算，票不退（恢复后回榜）。
+
+    版权/内容事故时不能等下架复核完再处理，这里给运营一个立刻止血的开关；
+    票不退是有意的：否则停牌会被用来当“清票”按钮。
+    """
+    limiter.hit("admin", account_id=admin.accountId, ip_hash=ctx.ipHash)
+    record = store.get_work(workId)
+    if record is None:
+        raise not_found("作品不存在")
+    before = record.status
+    if before == "pending":
+        raise conflict("作品还没过审，先走审核", "WORK_PENDING_REVIEW")
+    reason = None if payload.status == "listed" else (payload.reason or "运营停牌复核")
+    store.set_work_status(
+        workId, payload.status, halted_reason=reason if payload.status == "halted" else None
+    )
+    record = record.model_copy(
+        update={"status": payload.status, "haltedReason": reason if payload.status == "halted" else None}
+    )
+    _audit(
+        ctx,
+        admin,
+        action="work.status",
+        target=workId,
+        detail=f"{before} -> {payload.status}：{reason or '恢复上架'}",
+    )
+    return Envelope(
+        data=WorkStatusResult(
+            workId=record.workId, status=record.status, haltedReason=record.haltedReason
+        )
+    )
+
+
+@router.post("/admin/users/{accountId}/status", response_model=Envelope[AccountStatusResult], summary="冻结 / 解冻账号")
+def set_account_status(
+    accountId: str, payload: AccountStatusRequest, admin: AdminDep, ctx: CtxDep
+) -> Envelope[AccountStatusResult]:
+    """冻结后该账号不能再投票、写评语、投稿；已投的票保留（是否剔除走单条剔除）。
+
+    刷票通常是一台设备开一堆号：只剔除单条清不干净，必须有按号封停这一手。
+    """
+    limiter.hit("admin", account_id=admin.accountId, ip_hash=ctx.ipHash)
+    if accountId == "admin":
+        raise forbidden("运营账号不能被冻结")
+    account = store.get_account(accountId)
+    if account is None:
+        raise not_found("账号不存在")
+    store.set_user_status(accountId, payload.status)
+    _audit(
+        ctx,
+        admin,
+        action="user.status",
+        target=accountId,
+        detail=f"active -> {payload.status}：{payload.reason or '手动调整'}",
+    )
+    return Envelope(
+        data=AccountStatusResult(
+            accountId=accountId, status=payload.status, balance=account.balance
+        )
+    )
 
 
 @router.post("/admin/reviews/{reviewId}", response_model=Envelope[ModerationResult], summary="评语隐藏 / 恢复")
