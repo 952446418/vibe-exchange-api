@@ -1,47 +1,136 @@
+/* 运营后台：和用户端同一套皮（墨绿 + 鎏金 + 宋体标题），只是密一点、工具感强一点 */
+
+.shell {
+  max-width: 1200px;
+  width: 89%;
+  margin: auto;
+  padding: 30px 0 56px;
+}
+
 .admin {
   overflow-wrap: anywhere;
   display: grid;
-  gap: 18px;
+  gap: 16px;
+}
+
+/* —— 顶部：品牌条 —— */
+/* 背后是首页的拱顶插画，给文字压一层暗底，避免金字压在亮处看不清 */
+.shell::before {
+  content: "";
+  position: fixed;
+  inset: 0 0 auto;
+  height: 210px;
+  z-index: -1;
+  background: linear-gradient(180deg, #021711f2, #021711b8 55%, transparent);
+  pointer-events: none;
 }
 .top {
   display: flex;
   justify-content: space-between;
-  align-items: center;
-  gap: 12px;
+  align-items: flex-end;
+  gap: 16px;
+  padding: 4px 2px 2px;
+}
+.who {
+  display: grid;
+  gap: 4px;
+}
+.kicker {
+  color: var(--gold);
+  font: 700 12px var(--num);
+  letter-spacing: 3px;
+  opacity: 0.9;
 }
 .top h1 {
-  font-size: clamp(26px, 3.4vw, 38px);
+  font-size: clamp(24px, 3vw, 34px);
   font-family: var(--serif);
+  letter-spacing: 0.5px;
 }
-.tabs {
-  display: flex;
-  gap: 8px;
-  flex-wrap: wrap;
-  padding: 6px;
+.actor {
+  justify-self: start;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 2px;
+  padding: 2px 10px;
   border: 1px solid var(--line);
-  border-radius: 8px;
-  background: #031d16a8;
+  border-radius: 999px;
+  color: var(--dim);
+  font-size: 12px;
+}
+.actor::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--green);
+  box-shadow: 0 0 6px var(--green);
+}
+
+/* —— 页签：吸顶，横向可滚，不换行挤成两排 —— */
+.tabs {
+  position: sticky;
+  top: 0;
+  z-index: 6;
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: #031d16f2;
+  backdrop-filter: blur(10px);
+  box-shadow: 0 10px 26px #0006;
+  scrollbar-width: thin;
+}
+.tabs::-webkit-scrollbar {
+  height: 6px;
+}
+.tabs::-webkit-scrollbar-thumb {
+  background: #b3884359;
+  border-radius: 999px;
 }
 .tabs button {
-  padding: 8px 16px;
-  border-radius: 6px;
-  font: 700 15px var(--serif);
+  flex: 0 0 auto;
+  padding: 8px 13px;
+  border-radius: 999px;
+  font: 700 13.5px var(--serif);
   color: var(--dim);
+  white-space: nowrap;
+  transition:
+    background 0.16s,
+    color 0.16s;
+}
+.tabs button:hover {
+  color: var(--ivory);
+  background: #ffffff0a;
 }
 .tabs button[aria-current="page"] {
-  background: #b3884326;
   color: var(--gold);
+  background: linear-gradient(180deg, #ffda8b2e, #b3884314);
+  box-shadow: inset 0 0 0 1px #ffda8b59;
 }
+
+/* —— 区块 —— */
 .sect {
-  padding: 24px clamp(14px, 2vw, 28px);
+  padding: 22px clamp(14px, 2vw, 26px) 24px;
   display: grid;
   gap: 12px;
   align-content: start;
 }
 .sect h2 {
-  font-size: 21px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 20px;
   font-family: var(--serif);
   color: var(--gold);
+}
+.sect h2::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: linear-gradient(90deg, #b3884359, transparent);
 }
 .hint {
   color: var(--dim);
@@ -51,6 +140,7 @@
 .note {
   padding: 8px 12px;
   border: 1px solid var(--line);
+  border-left: 3px solid var(--gold);
   border-radius: 6px;
   background: #031d16d6;
   color: var(--gold);
@@ -63,6 +153,24 @@
   gap: 10px;
   align-items: center;
 }
+
+/* —— 登录 —— */
+.hero {
+  display: grid;
+  gap: 8px;
+  padding: 18px 4px 6px;
+}
+.hero h1 {
+  font-family: var(--serif);
+  font-size: clamp(26px, 3.4vw, 38px);
+}
+.login {
+  max-width: 560px;
+  display: grid;
+  gap: 14px;
+}
+
+/* —— 表单 —— */
 .row {
   display: flex;
   gap: 10px;
@@ -80,10 +188,21 @@
   min-width: 220px;
   padding: 10px 12px;
   border: 1px solid var(--line);
-  border-radius: 6px;
-  background: #031d16;
+  border-radius: 8px;
+  background: #021711cc;
   color: var(--ivory);
   font-size: 14px;
+  transition:
+    border-color 0.16s,
+    box-shadow 0.16s;
+}
+.row input:focus,
+.row select:focus,
+.row textarea:focus,
+.admin textarea:focus {
+  outline: none;
+  border-color: #ffda8b80;
+  box-shadow: 0 0 0 3px #ffda8b1f;
 }
 .admin textarea {
   width: 100%;
@@ -91,6 +210,8 @@
   resize: vertical;
   line-height: 1.7;
 }
+
+/* —— 列表卡 —— */
 .list {
   display: grid;
   gap: 8px;
@@ -101,9 +222,16 @@
   gap: 12px;
   padding: 12px 14px;
   border: 1px solid var(--line);
-  border-radius: 6px;
+  border-radius: 8px;
   background: #031d16a8;
   align-items: flex-start;
+  transition:
+    border-color 0.16s,
+    background 0.16s;
+}
+.list li:hover {
+  border-color: #ffda8b4d;
+  background: #06251d;
 }
 .list b {
   display: block;
@@ -135,7 +263,7 @@
 .acts button {
   padding: 6px 12px;
   border: 1px solid var(--line);
-  border-radius: 6px;
+  border-radius: 999px;
   color: var(--gold);
   font-size: 13px;
   white-space: nowrap;
@@ -143,48 +271,94 @@
 .acts button:disabled {
   opacity: 0.5;
 }
+
+/* —— 表格：斑马纹 + 悬停，数字交给等宽字体 —— */
 .table {
   width: 100%;
-  border-collapse: collapse;
+  border-collapse: separate;
+  border-spacing: 0;
   font-size: 13px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  overflow: hidden;
 }
 .table th,
 .table td {
   text-align: left;
-  padding: 8px 10px;
-  border-bottom: 1px solid var(--line);
+  padding: 9px 12px;
+  border-bottom: 1px solid #b3884326;
   vertical-align: top;
 }
-.table th {
+.table thead th {
+  background: #031d16;
   color: var(--gold);
   font-weight: 700;
+  font-size: 12px;
+  letter-spacing: 1px;
+  white-space: nowrap;
+}
+.table tbody tr:nth-child(even) {
+  background: #ffffff05;
+}
+.table tbody tr:hover {
+  background: #ffda8b0f;
+}
+.table tbody tr:last-child td {
+  border-bottom: none;
 }
 .table td {
   color: var(--ivory);
   word-break: break-all;
 }
+.table td input {
+  min-width: 90px;
+}
+
+/* —— 活动开关里的分区 —— */
+.block {
+  margin-top: 18px;
+  padding-top: 14px;
+  border-top: 1px dashed #b3884333;
+}
+.block h3 {
+  margin: 0 0 6px;
+  font-size: 15px;
+  color: var(--ivory);
+  letter-spacing: 0.5px;
+}
+
+/* —— 页脚提示 —— */
+.foot {
+  margin-top: 4px;
+  padding: 14px 4px 0;
+  border-top: 1px dashed #b3884333;
+  color: #7e9487;
+  font-size: 12px;
+  line-height: 1.7;
+}
+
 @media (max-width: 640px) {
+  .shell {
+    width: 92%;
+    padding: 20px 0 40px;
+  }
+  .top {
+    align-items: center;
+  }
   .list li {
     flex-direction: column;
   }
   .row input,
-.row select,
-.row textarea,
-.admin textarea {
+  .row select,
+  .row textarea,
+  .admin textarea {
     min-width: 0;
     width: 100%;
     flex: 1 0 100%;
   }
-}
-
-/* 活动开关页里的时间窗分区：跟上面的开关行留出距离 */
-.block {
-  margin-top: 18px;
-  padding-top: 14px;
-  border-top: 1px solid rgba(255, 255, 255, 0.12);
-}
-
-.block h3 {
-  margin: 0 0 6px;
-  font-size: 15px;
+  .table {
+    display: block;
+    overflow-x: auto;
+    white-space: nowrap;
+  }
 }

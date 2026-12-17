@@ -101,12 +101,20 @@ export function AdminPage() {
 
   if (!token)
     return (
-      <div className={styles.admin}>
-        <h1>运营后台</h1>
-        <section className="panel">
-          <p className={styles.hint}>
-            输入服务器上 `VIBE_ADMIN_SECRET` 配的运营密钥，换取 12 小时有效的后台令牌。
-          </p>
+      <div className={styles.shell}>
+        <div className={styles.admin}>
+          <div className={styles.hero}>
+            <small className={styles.kicker}>VIBE　/　CONSOLE</small>
+            <h1>运营后台</h1>
+            <p className={styles.hint}>
+              2026 Vibe 年度小赏 · 审核、风控、开关盘与结算都在这里
+            </p>
+          </div>
+          <section className={`panel ${styles.login}`}>
+            <h2>进入后台</h2>
+            <p className={styles.hint}>
+              输入服务器上 `VIBE_ADMIN_SECRET` 配的运营密钥，换取 12 小时有效的后台令牌。
+            </p>
           <div className={styles.row}>
             <input
               type="password"
@@ -125,45 +133,55 @@ export function AdminPage() {
               进入
             </button>
           </div>
-          {error && <p className={styles.error}>{error}</p>}
-        </section>
+            {error && <p className={styles.error}>{error}</p>}
+          </section>
+        </div>
       </div>
     );
 
   return (
-    <div className={styles.admin}>
-      <div className={styles.top}>
-        <h1>运营后台</h1>
-        <button
-          className="btn alt"
-          onClick={() => {
-            localStorage.removeItem(KEY);
-            setToken("");
-          }}
-        >
-          退出
-        </button>
-      </div>
-      <nav className={styles.tabs}>
-        {tabs.map(([id, label]) => (
+    <div className={styles.shell}>
+      <div className={styles.admin}>
+        <div className={styles.top}>
+          <div className={styles.who}>
+            <small className={styles.kicker}>VIBE　/　CONSOLE</small>
+            <h1>运营后台</h1>
+            {actor && <span className={styles.actor}>{actor}</span>}
+          </div>
           <button
-            key={id}
-            aria-current={tab === id ? "page" : undefined}
-            onClick={() => setTab(id)}
+            className="btn alt"
+            onClick={() => {
+              localStorage.removeItem(KEY);
+              setToken("");
+            }}
           >
-            {label}
+            退出
           </button>
-        ))}
-      </nav>
-      {tab === "review" && <Review />}
-      {tab === "risk" && <Risk />}
-      {tab === "users" && <Users />}
-      {tab === "event" && <EventSwitch />}
-      {tab === "awards" && <Awards />}
-      {tab === "ops" && <Ops />}
-      {tab === "settle" && <Settle />}
-      {tab === "copy" && <CopyAndLimits />}
-      {tab === "audit" && <Audit />}
+        </div>
+        <nav className={styles.tabs}>
+          {tabs.map(([id, label]) => (
+            <button
+              key={id}
+              aria-current={tab === id ? "page" : undefined}
+              onClick={() => setTab(id)}
+            >
+              {label}
+            </button>
+          ))}
+        </nav>
+        {tab === "review" && <Review />}
+        {tab === "risk" && <Risk />}
+        {tab === "users" && <Users />}
+        {tab === "event" && <EventSwitch />}
+        {tab === "awards" && <Awards />}
+        {tab === "ops" && <Ops />}
+        {tab === "settle" && <Settle />}
+        {tab === "copy" && <CopyAndLimits />}
+        {tab === "audit" && <Audit />}
+        <p className={styles.foot}>
+          后台所有写操作都留审计（谁、什么时候、改了什么），可疑投票与封停可恢复；不确定就先去「审计流水」看一眼。
+        </p>
+      </div>
     </div>
   );
 }
