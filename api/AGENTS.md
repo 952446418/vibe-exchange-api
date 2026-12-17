@@ -43,9 +43,12 @@
 - `tests/test_rules.py` 一条口径一个用例；`tests/test_settlement.py` 守住总账；`tests/test_api.py` 跑端到端链路。
 - 新增规则必须同时加用例；改时间口径的用例用 `set_clock()` 拨表，不要 sleep。
 - `conftest.py` 的 autouse fixture 会重置 store、runtime flags 和时钟，用例之间不要共享状态。
+- 单测走 SQL 存储（内存 SQLite，`VIBE_STORE=sql`），所以「改了对象忘了落库」会直接失败；
+  写用例时断言要读 `store.get_account / get_work / list_*`，不要指望手里那个对象是最新的。
 
 ## 部署红线
 
-- 内存存储阶段只能 `--workers 1`，多进程会各记一份账。
+- 生产必须 `VIBE_STORE=sql` + `DATABASE_URL`（Postgres），多 worker 才安全；内存存储只用于本地演示。
+- 限流多 worker 必须 `RATE_LIMIT_BACKEND=redis`，否则额度按 worker 数翻倍。
 - 系统时间必须准，锁仓/截止/放榜全靠它；本地联调用 `VIBE_CLOCK`，生产不许开。
 - `/media` 是本地盘，上线换 COS/OSS。

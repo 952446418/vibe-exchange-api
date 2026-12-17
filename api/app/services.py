@@ -12,11 +12,11 @@ def current_settlement() -> Settlement:
         SettlementInput(
             works=[
                 RankedWork(workId=work.workId, votes=store.votes_for(work.workId))
-                for work in store.works.values()
+                for work in store.list_works()
             ],
             holdings=[
                 HoldingRow(accountId=account_id, workId=work_id, amount=amount)
-                for (account_id, work_id), amount in store.holdings.items()
+                for (account_id, work_id), amount in store.holding_map().items()
             ],
         )
     )

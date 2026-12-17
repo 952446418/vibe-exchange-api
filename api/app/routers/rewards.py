@@ -90,7 +90,7 @@ def claim_share(
 
     store.add_share_claim(account_id=account.accountId, notes=1)
     store.add_event(account.accountId, "share.claim", payload={"intentId": intent.intentId}, ctx=ctx)
-    account.balance += event_config.note_value
+    balance = store.add_balance(account.accountId, event_config.note_value)
     store.add_audit(
         AuditRecord(
             auditId=str(uuid.uuid4()),
@@ -110,7 +110,7 @@ def claim_share(
             granted=1,
             todayGranted=used + 1,
             dailyLimit=event_config.share_daily_bonus_limit,
-            balance=account.balance,
+            balance=balance,
         )
     )
 
@@ -124,7 +124,7 @@ def get_awards() -> Envelope[Awards]:
     items: list[AwardItem] = []
 
     for row in settlement.creators:
-        work = store.works.get(row.workId)
+        work = store.get_work(row.workId)
         items.append(
             AwardItem(
                 prize=f"创作奖 Top{row.rank}",
@@ -139,7 +139,7 @@ def get_awards() -> Envelope[Awards]:
         )
 
     for row in settlement.investors:
-        account = store.accounts.get(row.accountId)
+        account = store.get_account(row.accountId)
         items.append(
             AwardItem(
                 prize="慧眼投资人",

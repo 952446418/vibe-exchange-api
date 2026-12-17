@@ -77,8 +77,11 @@ def _audit(
 @router.get("/admin/reviews", response_model=Envelope[AdminReviewQueue], summary="审核队列：挂牌 + 评语")
 def review_queue(admin: AdminDep, ctx: CtxDep) -> Envelope[AdminReviewQueue]:
     limiter.hit("admin", account_id=admin.accountId, ip_hash=ctx.ipHash)
-    pending = [admin_work(work) for work in store.works.values() if work.status == "pending"]
-    reviews = [review_row(row, store.works, store.accounts) for row in store.reviews][:50]
+    pending = [admin_work(work) for work in store.list_works(status="pending")]
+    reviews = [
+        review_row(row, store.work_map(), store.account_map())
+        for row in store.list_reviews(limit=50)
+    ]
     return Envelope(data=AdminReviewQueue(works=pending, reviews=reviews))
 
 
@@ -87,12 +90,14 @@ def decide_work(
     workId: str, payload: WorkDecisionRequest, admin: AdminDep, ctx: CtxDep
 ) -> Envelope[WorkDecisionResult]:
     limiter.hit("admin", account_id=admin.accountId, ip_hash=ctx.ipHash)
-    record = store.works.get(workId)
+    record = store.get_work(workId)
     if record is None:
         raise not_found("作品不存在")
     before = record.status
-    record.status = "listed" if payload.approve else "rejected"
-    record.rejectReason = None if payload.approve else (payload.reason or "内容不合规")
+    status = "listed" if payload.approve else "rejected"
+    reason = None if payload.approve else (payload.reason or "内容不合规")
+    store.set_work_status(workId, status, reject_reason=reason)
+    record = record.model_copy(update={"status": status, "rejectReason": reason})
     _audit(
         ctx,
         admin,
@@ -108,10 +113,15 @@ def moderate_review(
     reviewId: str, payload: ModerationRequest, admin: AdminDep, ctx: CtxDep
 ) -> Envelope[ModerationResult]:
     limiter.hit("admin", account_id=admin.accountId, ip_hash=ctx.ipHash)
-    record = next((row for row in store.reviews if row.reviewId == reviewId), None)
-    if record is None:
+    stored = store.get_review(reviewId)
+    if stored is None:
         raise not_found("评语不存在")
-    record.status = "published" if payload.action == "restore" else "hidden"
+    record = (
+        store.set_review_status(
+            reviewId, "published" if payload.action == "restore" else "hidden"
+        )
+        or stored
+    )
     _audit(ctx, admin, action=f"review.{payload.action}", target=reviewId, detail=record.comment[:40])
     return Envelope(data=ModerationResult(reviewId=record.reviewId, status=record.status))
 
@@ -177,7 +187,7 @@ def audit_page(
                 )
                 for row in rows
             ],
-            total=len(store.audit),
+            total=store.count_audit(),
         )
     )
 
@@ -189,7 +199,7 @@ def risk_page(
     limit: int = Query(default=100, ge=1, le=500),
 ) -> Envelope[RiskPage]:
     limiter.hit("admin", account_id=admin.accountId, ip_hash=ctx.ipHash)
-    rows = [inv for inv in store.investments if inv.flags]
+    rows = [inv for inv in store.list_investments() if inv.flags]
     return Envelope(
         data=RiskPage(
             items=[
@@ -223,7 +233,7 @@ def users_page(
     limiter.hit("admin", account_id=admin.accountId, ip_hash=ctx.ipHash)
     keyword = (q or "").strip().lower()
     rows = []
-    for account in store.accounts.values():
+    for account in store.list_accounts():
         if source and account.source != source:
             continue
         if flagged and not account.riskFlags:
@@ -259,11 +269,7 @@ def events_page(
     limit: int = Query(default=100, ge=1, le=500),
 ) -> Envelope[UserEventPage]:
     limiter.hit("admin", account_id=admin.accountId, ip_hash=ctx.ipHash)
-    rows = [
-        event
-        for event in store.user_events
-        if (not uid or event.uid == uid) and (not event_type or event.type == event_type)
-    ]
+    rows = store.list_user_events(uid=uid, event_type=event_type, limit=limit)
     return Envelope(
         data=UserEventPage(
             items=[
@@ -292,17 +298,14 @@ def exclude_investment(
 ) -> Envelope[RiskRow]:
     """剔除而不是删除：票与钱原路退回，记录留痕，结算时不再计入。"""
     limiter.hit("admin", account_id=admin.accountId, ip_hash=ctx.ipHash)
-    record = next((row for row in store.investments if row.investmentId == investmentId), None)
+    record = store.get_investment(investmentId)
     if record is None:
         raise not_found("投票记录不存在")
     if record.status != "excluded":
-        record.status = "excluded"
-        record.excludedReason = payload.reason or "命中风控规则，人工剔除"
-        held = store.holding(record.accountId, record.workId)
-        store.set_holding(record.accountId, record.workId, max(0, held - record.amount))
-        account = store.accounts.get(record.accountId)
-        if account is not None:
-            account.balance += record.amount
+        reason = payload.reason or "命中风控规则，人工剔除"
+        excluded = store.exclude_investment(investmentId, reason)
+        if excluded is not None:
+            record = excluded[0]
         _audit(
             ctx,
             admin,

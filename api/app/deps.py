@@ -20,7 +20,7 @@ from app.models import AccountRecord
 from app.schemas import ErrorEnvelope
 from app.security import tokens
 from app.security.context import CtxDep
-from app.store.memory import store
+from app.store import store
 
 API_PREFIX = "/api/v1/events/{eventId}"
 

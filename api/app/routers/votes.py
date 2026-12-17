@@ -63,7 +63,7 @@ def invest(
     key: IdempotencyDep,
     ctx: CtxDep,
 ) -> Envelope[InvestResult]:
-    record = store.works.get(workId)
+    record = store.get_work(workId)
     if record is None:
         raise not_found("作品不存在")
 
@@ -72,10 +72,9 @@ def invest(
         raise forbidden("账号因异常投票被暂停投票，请联系活动运营")
 
     # 幂等重放优先于业务校验：网络重试不该被「已投过」挡回去
-    if key and key in store.idempotency:
-        cached = store.idempotency[key]
-        if isinstance(cached, InvestResult):
-            return Envelope(data=cached)
+    cached = store.idem_get(key) if key else None
+    if isinstance(cached, InvestResult):
+        return Envelope(data=cached)
 
     amount = _as_int(payload.amount, "票数必须是正整数")
     comment = payload.comment.strip()
@@ -93,7 +92,7 @@ def invest(
         )
     )
 
-    account.balance -= amount
+    balance = store.add_balance(account.accountId, -amount)
     flags = assess_invest(
         account=account,
         work_id=workId,
@@ -129,7 +128,7 @@ def invest(
                 createdAt=iso(now()),
             )
         )
-        account.riskFlags = sorted(set(account.riskFlags) | set(flags))
+        store.add_flags(account.accountId, flags)
     _ = investment
     store.add_event(
         account.accountId,
@@ -139,13 +138,13 @@ def invest(
     )
 
     result = InvestResult(
-        balance=account.balance,
+        balance=balance,
         investedWorks=store.distinct_holdings(account.accountId),
         diversified=store.distinct_holdings(account.accountId) >= 2,
         reallocationsUsed=account.reallocationsUsed,
     )
     if key:
-        store.idempotency[key] = result
+        store.idem_set(key, result)
     return Envelope(data=result)
 
 
@@ -168,16 +167,15 @@ def reallocate(
     limiter.hit("reallocate", account_id=account.accountId, ip_hash=ctx.ipHash)
     if account.status == "frozen":
         raise forbidden("账号因异常投票被暂停投票，请联系活动运营")
-    if key and key in store.idempotency:
-        cached = store.idempotency[key]
-        if isinstance(cached, Wallet):
-            return Envelope(data=cached)
+    cached = store.idem_get(key) if key else None
+    if isinstance(cached, Wallet):
+        return Envelope(data=cached)
 
     from_work_id = payload.fromWorkId.strip()
     to_work_id = payload.toWorkId.strip() if payload.toWorkId else None
     amount = _as_int(payload.amount, f"改投金额必须是 {event_config.note_value} 的整数倍")
     from_amount = store.holding(account.accountId, from_work_id)
-    to_work = store.works.get(to_work_id) if to_work_id else None
+    to_work = store.get_work(to_work_id) if to_work_id else None
 
     assert_reallocate(
         ReallocateContext(
@@ -199,11 +197,12 @@ def reallocate(
         store.set_holding(
             account.accountId, to_work_id, store.holding(account.accountId, to_work_id) + amount
         )
+        balance = account.balance
     else:
-        account.balance += amount
-    account.reallocationsUsed += 1
+        balance = store.add_balance(account.accountId, amount)
+    used = store.bump_reallocations(account.accountId)
 
-    result = _wallet(account.accountId, account.balance, account.reallocationsUsed)
+    result = _wallet(account.accountId, balance, used)
     if key:
-        store.idempotency[key] = result
+        store.idem_set(key, result)
     return Envelope(data=result)

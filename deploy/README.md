@@ -1,0 +1,92 @@
+# 部署（火山 BELP 测试机 115.190.122.24）
+
+单 compose 起全栈：`db(postgres:18)` + `redis` + `prestart`（建表灌种子）+ `api`（uvicorn 2 worker）+ `web`（nginx 静态站 + 同源反代）。只发布到 docker0（`172.17.0.1:4321` / `172.17.0.1:8099`），对外由 esa frontend 容器的 nginx 按域名反代——与这台机器上 belp / earthworm / kitchen 保持同一套接入方式。
+
+## 目录与端口
+
+| 位置 | 内容 |
+| --- | --- |
+| `/srv/vibe-exchange` | 本仓库部署副本（`.env` 只存在服务器上，不进仓库） |
+| `172.17.0.1:8099` | web：`/vibe/` 静态页 + `/api/` `/media/` 反代到 api |
+| `172.17.0.1:4321` | api：`/health`、`/docs`，仅排障用 |
+| `vibe-pgdata` / `vibe-media` | 命名卷：数据库、上传文件 |
+
+## 首次部署
+
+```bash
+# 1) 同步代码（在本地仓库根）
+rsync -az --delete \
+  --exclude .git --exclude node_modules --exclude web/dist --exclude var --exclude .env \
+  ./ volc-belp:/srv/vibe-exchange/
+
+# 2) 服务器上准备环境变量
+ssh volc-belp
+cd /srv/vibe-exchange
+cp .env.example .env
+sed -i "s/^POSTGRES_PASSWORD=.*/POSTGRES_PASSWORD=$(openssl rand -hex 16)/" .env
+sed -i "s/^VIBE_SESSION_SECRET=.*/VIBE_SESSION_SECRET=$(openssl rand -hex 32)/" .env
+
+# 3) 构建并起服务
+docker compose up -d --build
+docker compose ps
+
+# 4) 自检（不经过外层 nginx）
+curl -s http://172.17.0.1:4321/health
+curl -sI http://172.17.0.1:8099/vibe/ | head -3
+curl -s http://172.17.0.1:8099/api/v1/events/vibe-2026/market | head -c 200
+```
+
+## 域名接入（需要改共用 nginx，选窗口操作）
+
+前置两件事，缺一不可：
+
+1. **DNS**：在 `chali-ai.com` 加 A 记录 `vibe` → `115.190.122.24`。
+2. **证书**：现有 `ssl/chali-sub/` 是 belp/english/kitchen/charcoal 共用的多域名证书，新增域名要追加进同一条（`--expand`），否则浏览器名称不匹配：
+
+```bash
+cd /srv/english-speaking-assessment
+docker compose run --rm --entrypoint sh acme   # 或宿主机 certbot，看当时签发方式
+certbot certonly --webroot -w /var/www/acme \
+  -d belp.chali-ai.com -d english.chali-ai.com -d kitchen.chali-ai.com \
+  -d charcoal.chali-ai.com -d vibe.chali-ai.com --expand
+# 证书产物按既有 deploy hook 交接进 ./ssl/chali-sub/
+```
+
+3. **挂 vhost**（会短暂重启 frontend，belp/english/kitchen 有几秒 502）：
+
+```bash
+cd /srv/english-speaking-assessment
+# 确认 compose.yml 的 frontend.volumes 里已有 ./nginx-extra:/etc/nginx/conf.d/nginx-extra:ro
+cp /srv/vibe-exchange/deploy/nginx-extra/vibe.conf nginx-extra/
+# 若挂载是按文件逐个挂的，需要在 compose.yml 里补一行 zz-vibe.conf 映射
+docker compose exec frontend nginx -t
+docker compose up -d frontend
+```
+
+4. 验证：`curl -sI https://vibe.chali-ai.com/vibe/`、`curl -s https://vibe.chali-ai.com/api/v1/events/vibe-2026/market | head -c 200`。
+
+## 日常更新
+
+```bash
+rsync -az --delete --exclude .git --exclude node_modules --exclude web/dist --exclude var --exclude .env ./ volc-belp:/srv/vibe-exchange/
+ssh volc-belp 'cd /srv/vibe-exchange && docker compose up -d --build && docker compose ps'
+```
+
+只改后端时 `docker compose up -d --build api`；只改前端 `docker compose up -d --build web`。
+
+## 备份与恢复
+
+```bash
+# 备份（库 + 上传），放 /srv/backups
+ssh volc-belp 'cd /srv/vibe-exchange && docker compose exec -T db pg_dump -U vibe vibe | gzip > /srv/backups/vibe-$(date +%F-%H%M).sql.gz'
+
+# 恢复
+ssh volc-belp 'cd /srv/vibe-exchange && gunzip -c /srv/backups/vibe-XXXX.sql.gz | docker compose exec -T db psql -U vibe vibe'
+```
+
+## 红线
+
+- `.env` 只在服务器上，别进仓库；`VIBE_ALLOW_DEV_TOKENS=0`、`VIBE_SSO_MOCK=0`、`VIBE_ENV=prod` 三项生产必须这样。
+- 不要在生产调用 `store.reset()`（会 drop 表）；初始化只走 `prestart`。
+- `RATE_LIMIT_BACKEND=redis` 才能让 2 个 worker 共享限流额度；改回内存等于额度翻倍。
+- 前端页面路径是 `/vibe/`，与官网把活动页挂在 `linkgen.cc/vibe/` 的用法一致；正式接入官网时域名与 Cookie 作用域要复核。

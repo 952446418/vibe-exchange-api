@@ -1,0 +1,98 @@
+# LinkGen「2026 Vibe 年度小赏」活动工程：一个 compose 起全栈。
+# 部署位置：火山 BELP 测试机 /srv/vibe-exchange，只发布到 docker0（172.17.0.1），
+# 再由外层 nginx 按域名反代 —— 和这台机器上其他项目保持同一套接入方式。
+name: vibe
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+x-db-url: &db-url postgresql+psycopg://${POSTGRES_USER:?POSTGRES_USER 未设置}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD 未设置}@db:5432/${POSTGRES_DB:?POSTGRES_DB 未设置}
+
+services:
+  db:
+    image: postgres:18
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:?}
+      POSTGRES_USER: ${POSTGRES_USER:?}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
+      TZ: Asia/Shanghai
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 24
+    logging: *logging
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    # 限流只需要计数，不要持久化：重启就把窗口清空，省磁盘也省事
+    command:
+      ["redis-server", "--save", "", "--appendonly", "no",
+       "--maxmemory", "128mb", "--maxmemory-policy", "allkeys-lru"]
+    logging: *logging
+
+  # 一次性任务：建表 + 空库灌种子。跑成功退出，api 才启动
+  prestart:
+    build: ./api
+    command: ["python", "scripts/prestart.py"]
+    env_file: [.env]
+    environment:
+      VIBE_STORE: sql
+      DATABASE_URL: *db-url
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: "no"
+    logging: *logging
+
+  api:
+    build: ./api
+    restart: unless-stopped
+    env_file: [.env]
+    environment:
+      VIBE_STORE: sql
+      DATABASE_URL: *db-url
+      RATE_LIMIT_BACKEND: redis
+      REDIS_URL: redis://redis:6379/0
+      MEDIA_DIR: /app/var/media
+    depends_on:
+      prestart:
+        condition: service_completed_successfully
+      redis:
+        condition: service_started
+    ports:
+      - "172.17.0.1:4321:8000"
+    volumes:
+      - media:/app/var/media
+    mem_limit: 512m
+    healthcheck:
+      test:
+        ["CMD", "python", "-c",
+         "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3).status==200 else 1)"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 20s
+    logging: *logging
+
+  web:
+    build: ./web
+    restart: unless-stopped
+    depends_on:
+      api:
+        condition: service_healthy
+    ports:
+      - "172.17.0.1:8099:80"
+    mem_limit: 128m
+    logging: *logging
+
+volumes:
+  pgdata:
+  media:

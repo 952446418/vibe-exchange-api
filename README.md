@@ -11,6 +11,8 @@
 | `web/` | 前端：React 19 + Vite 8 + TS，HashRouter，页面在 `/vibe/` |
 | `api/` | 后端：Python 3.11+ / FastAPI / Pydantic v2 |
 | `contracts/openapi.json` | **契约唯一生成物**：api 产出、web 消费，不要手改 |
+| `compose.yml` | 生产/测试环境一键起全栈：postgres + redis + api + web |
+| `deploy/` | 部署文档与 vhost 模板（BELP 测试机接入方式） |
 | `reference/fastify-spec/` | 早期 TS/Fastify 骨架，只读归档，不参与运行 |
 | `scripts/dev.sh` | 一条命令同时起前后端 |
 
@@ -19,6 +21,7 @@
 ```bash
 # 后端（首次）
 cd api && python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
+# 本地默认内存存储；想用真库就装 postgres 后配 DATABASE_URL（见下）
 .venv/bin/python -m uvicorn app.main:app --port 4317 --reload
 
 # 前端（另一终端，首次）
@@ -32,6 +35,33 @@ bash scripts/dev.sh
 ```
 
 前端默认走真实后端（`VITE_BROWSER_DEMO` 不设即为 false），vite 把 `/api/v1/events/` 代理到 `127.0.0.1:4317`。
+
+## 存储：Postgres 为主，SQLite 跑单测，内存只做演示
+
+存储由 `VIBE_STORE` 决定，路由层只认一套访问器方法（`store.get_work / add_balance / set_holding ...`），
+底下是哪种实现不影响业务代码：
+
+| `VIBE_STORE` | 实现 | 用途 |
+| --- | --- | --- |
+| `sql` + `DATABASE_URL=postgresql+psycopg://...` | `SqlStore` | **生产**：Postgres 18，多 worker 共享 |
+| `sql` + `DATABASE_URL=sqlite+pysqlite:///:memory:` | `SqlStore` | **单测**：故意走 SQL 路径，把「改了对象忘了落库」挡在测试里 |
+| `memory`（不配 `DATABASE_URL` 时的默认） | `MemoryStore` | 本地演示、纯规则实验 |
+
+两条纪律：
+
+1. **不要靠改对象落库**。`account.balance -= 100` 在内存实现里能生效，换数据库就是静默丢失；
+   余额/状态/标记一律走 `add_balance / set_work_status / add_flags / bump_reallocations` 这类显式方法。
+2. **建表只走 `prestart`**（`api/scripts/prestart.py`：`create_all` + 空库灌种子，幂等）。
+   `store.reset()` 会 drop 表，只给单测用，线上永远不调。
+
+限流同理：`RATE_LIMIT_BACKEND=redis` + `REDIS_URL` 才能让多 worker 共享额度，Redis 挂了自动降级为进程内限流。
+
+```bash
+# 本地跑一遍真库（可选）
+docker run -d --name vibe-pg -p 5432:5432 -e POSTGRES_PASSWORD=vibe -e POSTGRES_USER=vibe -e POSTGRES_DB=vibe postgres:18
+export DATABASE_URL=postgresql+psycopg://vibe:vibe@127.0.0.1:5432/vibe VIBE_STORE=sql
+cd api && .venv/bin/python scripts/prestart.py && .venv/bin/python -m uvicorn app.main:app --port 4317
+```
 
 ## 改接口的固定流程
 
@@ -99,7 +129,7 @@ npm run check
 - 身份是 HMAC 签名 token（12h 过期），不是可以用字符串冒充的 `dev:<id>`
 - 投票只标记可疑、不当场拦；命中 `DEVICE_CLUSTER` / `COPY_COMMENT` 等信号进 `GET /admin/risk`，可 `POST /admin/investments/{id}/exclude` 一键剔除（钱退回、票移出榜单）
 - 分享发钞两段式：`POST /share/intents` 拿凭证 → `POST /share/claims` 核销，同一张不能重放
-- 限流按动作分类，超限 `429` + `Retry-After`；**内存实现，多 worker 前必须换 Redis**
+- 限流按动作分类，超限 `429` + `Retry-After`；多 worker 用 `RATE_LIMIT_BACKEND=redis`（compose 已配）
 - 后台每个改状态的写操作都进 `GET /admin/audit`
 
 ## 端口与路径
@@ -111,20 +141,27 @@ npm run check
 | 生产页面 | `https://linkgen.cc/vibe/` |
 | 生产接口 | 同域 `/api/v1/events/{eventId}`，nginx 反代到 4317 |
 
-## 部署（前后端分开发布）
+## 部署（单 compose，测试环境已落地）
 
-```nginx
-location /vibe/        { alias /var/www/linkgen/vibe/; try_files $uri $uri/ /vibe/index.html; }
-location /api/v1/events/ { proxy_pass http://127.0.0.1:4317; }
-location /media/       { proxy_pass http://127.0.0.1:4317; }
-```
+`docker compose up -d --build` 起五个容器：
 
-- 前端：`npm run build` 出 `dist/`，静态托管即可
-- 后端：`uvicorn app.main:app --workers 1`（**内存存储阶段只能单进程**）
+| 服务 | 说明 |
+| --- | --- |
+| `db` | `postgres:18`，命名卷 `vibe-pgdata`，healthcheck 后才许 api 起来 |
+| `redis` | `redis:7-alpine`，只做限流计数，不持久化 |
+| `prestart` | 一次性：建表 + 空库灌种子，成功退出后 api 才启动 |
+| `api` | uvicorn `--workers 2`，非 root，512M 上限，发布到 `172.17.0.1:4321` |
+| `web` | nginx 托管 `/vibe/` 静态页，同源反代 `/api/` `/media/` 到 api，发布到 `172.17.0.1:8099` |
+
+同源部署的好处：前端不需要 CORS、没有 Cookie 作用域问题，`/media` 上传文件也能直接访问。
+
+测试环境：火山 BELP 机 `115.190.122.24`，`/srv/vibe-exchange`，域名 `vibe.chali-ai.com`。
+首次部署、证书追加、更新与备份的完整步骤见 `deploy/README.md`。
 
 ## 红线
 
-- 内存存储阶段 `--workers 1`，多进程各记一份账；重启即清零，接库前不要在线运营。
+- 生产用 Postgres（`VIBE_STORE=sql`），别在线上跑内存存储：多 worker 各记一份账，重启即清零。
+- `store.reset()` 会 drop 表，只在单测里调；线上初始化只走 `prestart`。
 - 系统时间必须准，锁仓/截止/放榜全靠它；本地演练用 `VIBE_CLOCK`，生产禁止。
 - 公开接口不返回票数、金额、`rejectReason`、`haltedReason`。
 - 演示地址只收 http/https；`/media` 是本地盘，上线换 COS/OSS。
@@ -136,7 +173,7 @@ location /media/       { proxy_pass http://127.0.0.1:4317; }
 1. 主站身份校验方式（CloudBase JWT 验签 vs 校验接口；`web_accounts.id` 还是 `users.openid`）——适配层已就位，只差真票源
 2. 同一作品能否重复投票（`VIBE_ONCE_PER_WORK`，默认禁止）
 3. 奖金总额与发放方式（直充 / 兑换码）、开票口径
-4. 数据库选型与部署地（国内备案 vs 香港/海外兜底）
-5. 是否允许 HTML/ZIP 形态投稿
-6. 体验金 ¥128 还是 ¥58
-7. 同分排序与并列名次处理
+4. 是否允许 HTML/ZIP 形态投稿
+5. 体验金 ¥128 还是 ¥58
+6. 同分排序与并列名次处理
+7. 正式域名（暂定 `vibe.chali-ai.com`）与证书追加窗口

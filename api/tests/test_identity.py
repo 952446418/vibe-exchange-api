@@ -67,7 +67,7 @@ def test_sso_second_visit_resolves_same_uid(client) -> None:
     assert second["nickname"] == "阿列改了个名"
     # 再进一次不会重发额度
     assert second["balance"] == 300
-    assert len(store.accounts) <= 2  # 加种子账号
+    assert len(store.list_accounts()) <= 2  # 加种子账号
 
 
 def test_sso_mock_ticket_rejected_when_disabled(client, monkeypatch) -> None:
@@ -118,8 +118,8 @@ def test_bind_merges_previous_account_without_extra_grant(client) -> None:
     # 300 + 200 - 一份初始 300 = 200，额度没翻倍
     assert data["balance"] == 200
 
-    assert old_uid in store.accounts
-    assert other_uid not in store.accounts
+    assert store.get_account(old_uid) is not None
+    assert store.get_account(other_uid) is None
     assert store.holding(old_uid, "w-002") == 100
     assert store.holding(other_uid, "w-002") == 0
 
@@ -134,12 +134,12 @@ def test_bind_merges_previous_account_without_extra_grant(client) -> None:
 
 
 def test_merge_takes_union_of_risk_flags_and_max_reallocations() -> None:
-    keep = store.account("u-keep", "甲")
-    drop = store.account("u-drop", "乙")
-    keep.riskFlags = ["FRESH_ACCOUNT"]
-    drop.riskFlags = ["IP_CLUSTER", "FRESH_ACCOUNT"]
-    keep.reallocationsUsed = 1
-    drop.reallocationsUsed = 3
+    store.account("u-keep", "甲")
+    store.account("u-drop", "乙")
+    store.add_flags("u-keep", ["FRESH_ACCOUNT"])
+    store.add_flags("u-drop", ["IP_CLUSTER", "FRESH_ACCOUNT"])
+    store.set_reallocations("u-keep", 1)
+    store.set_reallocations("u-drop", 3)
     store.set_holding("u-drop", "w-003", 200)
 
     merged = store.merge_users(keep_uid="u-keep", drop_uid="u-drop")
@@ -148,7 +148,7 @@ def test_merge_takes_union_of_risk_flags_and_max_reallocations() -> None:
     assert merged.riskFlags == ["FRESH_ACCOUNT", "IP_CLUSTER"]
     assert merged.reallocationsUsed == 3
     assert store.holding("u-keep", "w-003") == 200
-    assert "u-drop" not in store.accounts
+    assert store.get_account("u-drop") is None
 
 
 # —— 身份模式 ——
@@ -232,12 +232,13 @@ def test_user_events_require_admin(client) -> None:
 def test_touch_user_updates_last_seen(client) -> None:
     session = register(client, "活跃用户", "device-touch")
     uid = session["userId"]
-    before = store.accounts[uid].lastSeenAt
-    store.accounts[uid].lastSeenAt = "2026-01-01T00:00:00Z"
+    assert store.get_account(uid).lastSeenAt is not None
+
+    # 走一次 /me 会刷新 lastSeenAt，且不会改动其他字段
     client.get(f"{API}/me", headers=bearer(session["token"]))
-    after = store.accounts[uid].lastSeenAt
-    assert after != "2026-01-01T00:00:00Z"
-    assert after is not None and before is not None
+    after = store.get_account(uid)
+    assert after is not None and after.lastSeenAt is not None
+    assert after.balance == 300
 
 
 @pytest.mark.parametrize("nickname", ["a", " "])

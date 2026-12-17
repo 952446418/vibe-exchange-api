@@ -50,7 +50,7 @@ def list_works(
     needle = _normalize(q or "")
     matched = [
         work
-        for work in store.works.values()
+        for work in store.list_works()
         if work.status == "listed"
         and (not category or work.category == category)
         and (not needle or needle in _normalize(f"{work.title}{work.number}"))
@@ -80,9 +80,8 @@ def create_work(
     limiter.hit("work", account_id=account.accountId, ip_hash=ctx.ipHash)
     if account.status == "frozen":
         raise forbidden("账号因异常投票被暂停，请联系活动运营")
-    if key and key in store.idempotency:
-        cached = store.idempotency[key]
-        assert isinstance(cached, CreateWorkResult)
+    cached = store.idem_get(key) if key else None
+    if isinstance(cached, CreateWorkResult):
         return Envelope(data=cached)
 
     title = payload.title.strip()
@@ -90,7 +89,7 @@ def create_work(
         raise invalid("作品名太短")
     assert_demo_url(payload.demoUrl)
 
-    mine = sum(1 for work in store.works.values() if work.authorId == account.accountId)
+    mine = store.count_works(author_id=account.accountId)
     if mine >= event_config.max_works_per_creator:
         raise conflict(
             f"每位创作者最多挂牌 {event_config.max_works_per_creator} 件", "WORK_LIMIT"
@@ -112,7 +111,7 @@ def create_work(
         status="pending",
         createdAt=iso(now()),
     )
-    store.works[record.workId] = record
+    store.put_work(record)
     store.add_event(
         account.accountId,
         "work.submit",
@@ -124,7 +123,7 @@ def create_work(
         workId=record.workId, number=record.number, status=public_status(record.status)
     )
     if key:
-        store.idempotency[key] = result
+        store.idem_set(key, result)
     return Envelope(data=result)
 
 
@@ -136,7 +135,7 @@ def random_work(
 ) -> Envelope[Work]:
     pool = [
         work
-        for work in store.works.values()
+        for work in store.list_works()
         if work.status == "listed"
         and work.workId != exclude
         and (not category or work.category == category)
@@ -149,7 +148,7 @@ def random_work(
 
 @router.get("/works/{workId}", response_model=Envelope[Work], summary="作品详情")
 def get_work(workId: str) -> Envelope[Work]:
-    record = store.works.get(workId)
+    record = store.get_work(workId)
     if record is None:
         raise not_found("作品不存在")
     return Envelope(data=public_work(record))
@@ -160,7 +159,7 @@ def edit_work(
     workId: str, payload: EditWorkRequest, account: AccountDep, ctx: CtxDep
 ) -> Envelope[EditWorkResult]:
     limiter.hit("work", account_id=account.accountId, ip_hash=ctx.ipHash)
-    record = store.works.get(workId)
+    record = store.get_work(workId)
     if record is None:
         raise not_found("作品不存在")
     if record.authorId != account.accountId:
@@ -191,10 +190,10 @@ def edit_work(
 
 @router.get("/works/{workId}/report", response_model=Envelope[WorkReport], summary="单件作品的持仓视角（不含票数）")
 def work_report(workId: str, account: AccountDep) -> Envelope[WorkReport]:
-    record = store.works.get(workId)
+    record = store.get_work(workId)
     if record is None:
         raise not_found("作品不存在")
-    rows = [inv for inv in store.investments if inv.workId == workId and inv.status == "valid"]
+    rows = [inv for inv in store.list_investments(work_id=workId) if inv.status == "valid"]
     return Envelope(
         data=WorkReport(
             workId=record.workId,

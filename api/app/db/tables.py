@@ -1,0 +1,265 @@
+"""数据库表结构（SQLAlchemy 2.0 声明式）。
+
+设计取舍，写在这里免得后人踩：
+1. **时间一律存 ISO 字符串**（`String(40)`）。业务层比较截止时间用的是字符串比较
+   （`expiresAt <= iso(now())`），全部写入同一个时区偏移时字典序等价于时间序。
+   改成 `TIMESTAMPTZ` 要同步改 `domain/rules.py` 里的比较，别只改一边。
+2. **排序用自增 `seq`**，不用时间戳。活动三天里同一秒会发生几十条（连点投票），
+   只按时间排会抖动；`seq` 保证「最新在前」稳定。
+3. **状态字段用 String + CheckConstraint**，不用数据库 ENUM：ENUM 加值要 ALTER TYPE，
+   上线期改口径会很疼。
+4. 金额单位是元，`Integer`；票数 = 金额 / 100，不落库。
+"""
+
+from __future__ import annotations
+
+from sqlalchemy import (
+    JSON,
+    Boolean,
+    CheckConstraint,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+)
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+
+WORK_STATUSES = ("pending", "listed", "rejected", "halted")
+USER_STATUSES = ("active", "frozen")
+SOURCES = ("sso", "local", "dev")
+INVESTMENT_STATUSES = ("valid", "excluded")
+REVIEW_STATUSES = ("published", "hidden")
+
+
+class Base(DeclarativeBase):
+    pass
+
+
+def _in(column: str, values: tuple[str, ...]) -> str:
+    joined = ", ".join(f"'{value}'" for value in values)
+    return f"{column} IN ({joined})"
+
+
+class UserRow(Base):
+    __tablename__ = "event_users"
+
+    uid: Mapped[str] = mapped_column(String(64), primary_key=True)
+    nickname: Mapped[str] = mapped_column(String(64))
+    avatar_url: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    balance: Mapped[int] = mapped_column(Integer, default=0)
+    reallocations_used: Mapped[int] = mapped_column(Integer, default=0)
+    status: Mapped[str] = mapped_column(String(16), default="active")
+    source: Mapped[str] = mapped_column(String(16), default="local")
+    initial_granted: Mapped[bool] = mapped_column(Boolean, default=True)
+    device_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    ip_hash: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    risk_flags: Mapped[list] = mapped_column(JSON, default=list)
+    created_at: Mapped[str] = mapped_column(String(40))
+    last_seen_at: Mapped[str | None] = mapped_column(String(40), nullable=True)
+
+    __table_args__ = (
+        CheckConstraint(_in("status", USER_STATUSES), name="ck_users_status"),
+        CheckConstraint(_in("source", SOURCES), name="ck_users_source"),
+        Index("ix_users_balance", "balance"),
+    )
+
+
+class UserIdentityRow(Base):
+    __tablename__ = "event_user_identities"
+
+    provider: Mapped[str] = mapped_column(String(32), primary_key=True)
+    external_id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    uid: Mapped[str] = mapped_column(String(64), index=True)
+    nickname: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    created_at: Mapped[str] = mapped_column(String(40))
+    last_used_at: Mapped[str | None] = mapped_column(String(40), nullable=True)
+
+
+class UserEventRow(Base):
+    __tablename__ = "event_user_events"
+
+    seq: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    event_id: Mapped[str] = mapped_column(String(36), unique=True)
+    uid: Mapped[str] = mapped_column(String(64), index=True)
+    type: Mapped[str] = mapped_column(String(48), index=True)
+    payload: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    ip_hash: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    device_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    user_agent: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    request_id: Mapped[str | None] = mapped_column(String(48), nullable=True)
+    created_at: Mapped[str] = mapped_column(String(40))
+
+    __table_args__ = (Index("ix_user_events_uid_time", "uid", "created_at"),)
+
+
+class WorkRow(Base):
+    __tablename__ = "event_works"
+
+    work_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    number: Mapped[str] = mapped_column(String(16), unique=True)
+    title: Mapped[str] = mapped_column(String(120))
+    description: Mapped[str] = mapped_column(Text, default="")
+    category: Mapped[str] = mapped_column(String(32), default="其他")
+    cover_url: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    demo_url: Mapped[str] = mapped_column(String(512))
+    video_url: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    token_pay: Mapped[bool] = mapped_column(Boolean, default=False)
+    author: Mapped[str] = mapped_column(String(64))
+    author_id: Mapped[str] = mapped_column(String(64), index=True)
+    avatar_url: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    status: Mapped[str] = mapped_column(String(16), default="pending", index=True)
+    reject_reason: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    halted_reason: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    created_at: Mapped[str] = mapped_column(String(40))
+
+    __table_args__ = (CheckConstraint(_in("status", WORK_STATUSES), name="ck_works_status"),)
+
+
+class HoldingRow(Base):
+    __tablename__ = "event_holdings"
+
+    account_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    work_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    amount: Mapped[int] = mapped_column(Integer, default=0)
+    updated_at: Mapped[str] = mapped_column(String(40))
+
+
+class InvestmentRow(Base):
+    __tablename__ = "event_investments"
+
+    seq: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    investment_id: Mapped[str] = mapped_column(String(36), unique=True)
+    account_id: Mapped[str] = mapped_column(String(64), index=True)
+    work_id: Mapped[str] = mapped_column(String(64), index=True)
+    amount: Mapped[int] = mapped_column(Integer)
+    comment: Mapped[str] = mapped_column(String(500))
+    status: Mapped[str] = mapped_column(String(16), default="valid", index=True)
+    excluded_reason: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    idempotency_key: Mapped[str | None] = mapped_column(String(64), nullable=True, unique=True)
+    ip_hash: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    device_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    flags: Mapped[list] = mapped_column(JSON, default=list)
+    created_at: Mapped[str] = mapped_column(String(40))
+
+    __table_args__ = (
+        CheckConstraint(_in("status", INVESTMENT_STATUSES), name="ck_investments_status"),
+        Index("ix_investments_work_status", "work_id", "status"),
+        Index("ix_investments_account_time", "account_id", "created_at"),
+    )
+
+
+class ReviewRow(Base):
+    __tablename__ = "event_reviews"
+
+    seq: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    review_id: Mapped[str] = mapped_column(String(36), unique=True)
+    account_id: Mapped[str] = mapped_column(String(64), index=True)
+    work_id: Mapped[str] = mapped_column(String(64), index=True)
+    comment: Mapped[str] = mapped_column(String(500))
+    status: Mapped[str] = mapped_column(String(16), default="published", index=True)
+    created_at: Mapped[str] = mapped_column(String(40))
+
+    __table_args__ = (
+        CheckConstraint(_in("status", REVIEW_STATUSES), name="ck_reviews_status"),
+        Index("ix_reviews_work_time", "work_id", "created_at"),
+    )
+
+
+class FeedRow(Base):
+    __tablename__ = "event_feed"
+
+    seq: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    work_id: Mapped[str] = mapped_column(String(64))
+    title: Mapped[str] = mapped_column(String(120))
+    number: Mapped[str] = mapped_column(String(16))
+    nickname: Mapped[str] = mapped_column(String(64))
+    avatar_url: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    created_at: Mapped[str] = mapped_column(String(40))
+
+
+class ShareIntentRow(Base):
+    __tablename__ = "event_share_intents"
+
+    intent_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    account_id: Mapped[str] = mapped_column(String(64), index=True)
+    created_at: Mapped[str] = mapped_column(String(40))
+    expires_at: Mapped[str] = mapped_column(String(40))
+    used_at: Mapped[str | None] = mapped_column(String(40), nullable=True)
+
+
+class ShareClaimRow(Base):
+    __tablename__ = "event_share_claims"
+
+    seq: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    account_id: Mapped[str] = mapped_column(String(64), index=True)
+    day: Mapped[str] = mapped_column(String(10), index=True)
+    notes: Mapped[int] = mapped_column(Integer, default=1)
+    created_at: Mapped[str] = mapped_column(String(40))
+
+    __table_args__ = (Index("ix_share_claims_account_day", "account_id", "day"),)
+
+
+class AuditRow(Base):
+    __tablename__ = "event_admin_audit"
+
+    seq: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    audit_id: Mapped[str] = mapped_column(String(36), unique=True)
+    action: Mapped[str] = mapped_column(String(64), index=True)
+    actor_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    target: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    outcome: Mapped[str] = mapped_column(String(16), default="ok")
+    detail: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    ip_hash: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    device_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    user_agent: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    request_id: Mapped[str | None] = mapped_column(String(48), nullable=True)
+    created_at: Mapped[str] = mapped_column(String(40))
+
+
+class IdempotencyRow(Base):
+    """幂等结果缓存：key → 已完成的响应体（JSON）。
+
+    只存「成功结果」，失败不缓存；过期靠时间字段判断，清理任务在 prestart 里跑。
+    """
+
+    __tablename__ = "event_idempotency"
+
+    key: Mapped[str] = mapped_column(String(128), primary_key=True)
+    payload: Mapped[dict] = mapped_column(JSON)
+    created_at: Mapped[str] = mapped_column(String(40))
+
+    __table_args__ = (Index("ix_idempotency_created", "created_at"),)
+
+
+__all__ = [
+    "AuditRow",
+    "DeviceBindingRow",
+    "Base",
+    "FeedRow",
+    "HoldingRow",
+    "IdempotencyRow",
+    "InvestmentRow",
+    "ReviewRow",
+    "ShareClaimRow",
+    "ShareIntentRow",
+    "UserEventRow",
+    "UserIdentityRow",
+    "UserRow",
+    "WorkRow",
+]
+
+
+class DeviceBindingRow(Base):
+    """设备指纹 ↔ 用户 多对多。
+
+    为什么不只用 `event_users.device_id`：合并账号后，一个人的历史设备仍然算
+    「他名下」，风控统计（同设备几个号、同 IP 几个号）不能因为合并就漏掉。
+    """
+
+    __tablename__ = "event_device_bindings"
+
+    device_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    uid: Mapped[str] = mapped_column(String(64), primary_key=True)
+    created_at: Mapped[str] = mapped_column(String(40))

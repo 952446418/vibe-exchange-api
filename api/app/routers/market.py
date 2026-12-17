@@ -34,7 +34,7 @@ BoardName = Annotated[str, Query(description="榜单类型：main / investors / 
 @router.get("/market", response_model=Envelope[Market], summary="大盘")
 def get_market() -> Envelope[Market]:
     current = now()
-    listed = sum(1 for work in store.works.values() if work.status == "listed")
+    listed = store.count_works(status="listed")
     return Envelope(
         data=Market(
             listed=listed,
@@ -57,7 +57,7 @@ def get_feed() -> Envelope[Feed]:
             avatarUrl=row.avatarUrl,
             createdAt=row.createdAt,
         )
-        for row in store.feed[:50]
+        for row in store.recent_feed(50)
     ]
     return Envelope(data=Feed(items=items))
 
@@ -75,7 +75,7 @@ def get_rankings(board: BoardName = "main") -> Envelope[Rankings]:
 
     works = [
         (work, store.votes_for(work.workId))
-        for work in store.works.values()
+        for work in store.list_works()
         if work.status == "listed"
     ]
     ranked = sorted(
@@ -106,8 +106,8 @@ def get_rankings(board: BoardName = "main") -> Envelope[Rankings]:
             createdAt=row.createdAt,
         )
         for row in (
-            review_row(rec, store.works, store.accounts)
-            for rec in store.reviews
+            review_row(rec, store.work_map(), store.account_map())
+            for rec in store.list_reviews(status="published")
             if rec.status == "published"
         )
     ][:10]
@@ -122,7 +122,7 @@ def get_rankings(board: BoardName = "main") -> Envelope[Rankings]:
             investedWorks=store.distinct_holdings(account.accountId),
             balance=None,
         )
-        for account in store.accounts.values()
+        for account in store.list_accounts()
     ]
     investors = [row for row in investors if (row.score or 0) > 0]
     investors.sort(key=lambda row: -(row.score or 0))

@@ -1,16 +1,30 @@
-"""进程内滑动窗口限流。
+"""限流：内存滑动窗口（单进程）/ Redis 固定窗口（多 worker 生产）。
 
-内存实现够用到接真实存储为止；多 worker 阶段必须换成 Redis 或网关限流，
-否则每个进程各算一份额度（和内存账本一样，属于同一批「上线前必换」的东西）。
+为什么要两套：
+
+- 内存版最快，`VIBE_STORE=memory` 的本地演示和单测用它；
+- 线上 API 跑 2+ 个 uvicorn worker，各进程各算一份额度等于额度乘了 worker 数，
+  防刷直接失效。所以生产用 `RATE_LIMIT_BACKEND=redis` + `REDIS_URL`，
+  计数放在 Redis 里，多进程/多容器共享同一份窗口。
+
+Redis 版是「固定窗口 + INCR + EXPIRE」，一次 pipeline 往返。窗口边界最坏放宽到
+2 倍额度（可接受，活动投票不是抢购）。Redis 不可用时**降级为进程内限流**并打告警：
+宁可少拦几票，也不能因为缓存挂了把投票全停。
 """
 
 from __future__ import annotations
 
+import logging
+import os
 import time
 from collections import deque
 from dataclasses import dataclass
 
+from fastapi import HTTPException
+
 from app.errors import rate_limited
+
+logger = logging.getLogger("vibe.ratelimit")
 
 
 @dataclass(frozen=True, slots=True)
@@ -38,6 +52,10 @@ IP_RULE = Rule(600, 60, "同 IP 总请求")
 
 
 class WindowLimiter:
+    """进程内滑动窗口。多 worker 下每进程独立计数，只适合单进程/本地。"""
+
+    backend = "memory"
+
     def __init__(self) -> None:
         self._hits: dict[str, deque[float]] = {}
 
@@ -78,4 +96,71 @@ class WindowLimiter:
         return {key: len(bucket) for key, bucket in self._hits.items() if bucket}
 
 
-limiter = WindowLimiter()
+class RedisLimiter:
+    """Redis 固定窗口计数，多 worker / 多容器共享同一份额度。"""
+
+    backend = "redis"
+
+    def __init__(self, url: str, prefix: str = "vibe:rl:") -> None:
+        import redis  # 延迟导入：不用 Redis 时不强依赖
+
+        self._client = redis.Redis.from_url(url, socket_timeout=0.5, socket_connect_timeout=0.5)
+        self._prefix = prefix
+        self._fallback = WindowLimiter()
+        self._degraded = False
+
+    def reset(self) -> None:
+        """单测/本地用。生产不清 Redis——清空等于给刷票的人重置额度。"""
+        self._fallback.reset()
+
+    def _allow(self, key: str, limit: int, window: int) -> tuple[bool, int]:
+        slot = int(time.time() // window)
+        full = f"{self._prefix}{key}:{slot}"
+        pipe = self._client.pipeline()
+        pipe.incr(full, 1)
+        pipe.expire(full, window + 1)
+        count, _ = pipe.execute()
+        retry = int(window - (time.time() % window)) + 1
+        return int(count) <= limit, max(1, retry)
+
+    def hit(self, kind: str, *, account_id: str | None, ip_hash: str) -> None:
+        rule = RULES.get(kind)
+        if rule is None:
+            return
+        try:
+            ok, retry = self._allow(f"ip:{ip_hash}", IP_RULE.limit, IP_RULE.window)
+            if not ok:
+                raise rate_limited(retry, "请求过于频繁，请稍后再试")
+            if account_id:
+                ok, retry = self._allow(f"{kind}:{account_id}", rule.limit, rule.window)
+                if not ok:
+                    raise rate_limited(retry, f"{rule.label}太频繁，请 {retry} 秒后再试")
+                return
+            ok, retry = self._allow(f"{kind}:ip:{ip_hash}", rule.limit, rule.window)
+            if not ok:
+                raise rate_limited(retry, f"{rule.label}太频繁，请 {retry} 秒后再试")
+        except HTTPException:
+            raise  # 429 是正常业务结果，不能当故障降级
+        except Exception as exc:  # Redis 挂了：降级到进程内限流，不阻断投票
+            if not self._degraded:
+                logger.warning("Redis 限流不可用，降级为进程内限流：%s", exc)
+                self._degraded = True
+            self._fallback.hit(kind, account_id=account_id, ip_hash=ip_hash)
+
+    def snapshot(self) -> dict[str, int]:
+        return {}
+
+
+def build_limiter() -> WindowLimiter | RedisLimiter:
+    backend = os.getenv("RATE_LIMIT_BACKEND", "").strip().lower()
+    url = os.getenv("REDIS_URL", "").strip()
+    if backend == "redis":
+        if not url:
+            raise RuntimeError("RATE_LIMIT_BACKEND=redis 但未配置 REDIS_URL")
+        logger.info("限流后端：Redis")
+        return RedisLimiter(url)
+    logger.info("限流后端：进程内（多 worker 部署请设 RATE_LIMIT_BACKEND=redis）")
+    return WindowLimiter()
+
+
+limiter = build_limiter()

@@ -1,7 +1,13 @@
-"""测试夹具：每个用例都用干净的存储、固定的时钟。"""
+"""测试夹具：每个用例都用干净的 SQLite 库、固定的时钟。
+
+单测故意走 SQL 存储（`VIBE_STORE=sql` + 内存 SQLite），而不是内存实现：
+线上跑的是数据库，只有这样才能把「隐式改对象却忘了落库」这类问题挡在测试里。
+`VIBE_STORE=memory` 仍可用于不接库的快速演示。
+"""
 
 from __future__ import annotations
 
+import os
 import sys
 from pathlib import Path
 
@@ -9,6 +15,9 @@ import pytest
 from fastapi.testclient import TestClient
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+os.environ.setdefault("VIBE_STORE", "sql")
+os.environ.setdefault("DATABASE_URL", "sqlite+pysqlite:///:memory:")
 
 from app.config import runtime_flags  # noqa: E402
 from app.domain.clock import set_clock  # noqa: E402

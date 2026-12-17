@@ -1,0 +1,1053 @@
+"""SQL 存储实现（Postgres 生产 / SQLite 单测）。
+
+对外暴露的方法与 `memory.Store` 完全一致——路由层不知道底下是内存还是数据库。
+差异只有两点，都是刻意的：
+
+1. **返回的是记录快照（Pydantic 模型），不是活引用**。改字段不会自动落库，
+   要调用 `add_balance / add_flags / set_work_status ...` 这类显式方法。
+   （内存实现里 `account.balance += x` 能生效，是因为返回的就是字典里那个对象；
+   换成数据库后这种「隐式写」会静默丢失，所以全部改成显式方法。）
+2. **列表查询带上限**。活动期最多几百个用户、一百多件作品，`list_*` 默认不截断；
+   审计和事件流按需传 limit。
+"""
+
+from __future__ import annotations
+
+import uuid
+from datetime import timedelta
+from typing import Any
+
+from sqlalchemy import delete, func, select, update
+
+from app.config import beijing_day, event_config
+from app.db import engine as db_engine, session as db_session
+from app.db.tables import (
+    AuditRow,
+    Base,
+    DeviceBindingRow,
+    FeedRow,
+    HoldingRow,
+    IdempotencyRow,
+    InvestmentRow,
+    ReviewRow,
+    ShareClaimRow,
+    ShareIntentRow,
+    UserEventRow,
+    UserIdentityRow,
+    UserRow,
+    WorkRow,
+)
+from app.domain.clock import iso, now
+from app.models import (
+    AccountRecord,
+    AuditRecord,
+    FeedRecord,
+    InvestmentRecord,
+    ReviewRecord,
+    ShareClaimRecord,
+    ShareIntentRecord,
+    UserEventRecord,
+    UserIdentityRecord,
+    WorkRecord,
+)
+from app.schemas import CreateWorkResult as _CreateWorkResult
+from app.schemas import Holding
+from app.schemas import InvestResult as _InvestResult
+from app.store.seed import SEED_WORKS
+
+# 幂等缓存里可能出现的结果类型：只登记「成功响应」模型，别的类型不进缓存
+_IDEMPOTENT_TYPES = {
+    "InvestResult": _InvestResult,
+    "CreateWorkResult": _CreateWorkResult,
+    "ReviewRecord": ReviewRecord,
+}
+
+
+def _now() -> str:
+    return iso(now())
+
+
+def _uid() -> str:
+    return f"u-{uuid.uuid4().hex[:12]}"
+
+
+class SqlStore:
+    # —— 生命周期 ——
+
+    def reset(self) -> None:
+        """建表 + 灌种子。单测每个用例调一次；线上由 prestart 调一次。"""
+        engine = db_engine()
+        Base.metadata.drop_all(engine)
+        Base.metadata.create_all(engine)
+        self._seed()
+
+    def migrate(self) -> None:
+        """幂等建表（线上 prestart 用，不删数据）。"""
+        Base.metadata.create_all(db_engine())
+
+    def bootstrap(self) -> None:
+        """线上启动初始化：建表 + 空库灌种子。重复执行安全，绝不清数据。"""
+        self.migrate()
+        self._seed()
+
+    def _seed(self) -> None:
+        if self.count_works():
+            return
+        stamp = _now()
+        with db_session() as s:
+            for index, (title, author, category, description, token_pay) in enumerate(
+                SEED_WORKS, start=1
+            ):
+                seq = f"{index:03d}"
+                s.add(
+                    WorkRow(
+                        work_id=f"w-{seq}",
+                        number=f"VIBE-{seq}",
+                        title=title,
+                        description=description,
+                        category=category,
+                        cover_url=None,
+                        demo_url="https://example.com/",
+                        video_url=None,
+                        token_pay=token_pay,
+                        author=author,
+                        author_id=f"creator-{index}",
+                        avatar_url=None,
+                        status="listed",
+                        created_at=stamp,
+                    )
+                )
+
+    # —— 用户 ——
+
+    def account(
+        self,
+        account_id: str,
+        nickname: str | None = None,
+        *,
+        device_id: str | None = None,
+        ip_hash: str | None = None,
+        source: str = "local",
+        avatar_url: str | None = None,
+    ) -> AccountRecord:
+        stamp = _now()
+        with db_session() as s:
+            row = s.get(UserRow, account_id)
+            if row is None:
+                row = UserRow(
+                    uid=account_id,
+                    nickname=nickname or f"投资人{account_id[-4:]}",
+                    avatar_url=avatar_url,
+                    balance=event_config.initial_notes * event_config.note_value,
+                    reallocations_used=0,
+                    status="active",
+                    source=source,
+                    initial_granted=True,
+                    device_id=device_id,
+                    ip_hash=ip_hash,
+                    risk_flags=[],
+                    created_at=stamp,
+                    last_seen_at=stamp,
+                )
+                s.add(row)
+                if device_id:
+                    self._bind_device(s, device_id, account_id, stamp)
+            else:
+                if nickname and row.nickname != nickname:
+                    row.nickname = nickname
+                if avatar_url and not row.avatar_url:
+                    row.avatar_url = avatar_url
+                if source == "sso" and row.source != "sso":
+                    row.source = "sso"
+                if device_id and not row.device_id:
+                    row.device_id = device_id
+                if device_id:
+                    self._bind_device(s, device_id, account_id, stamp)
+            s.flush()
+            return self._account(row)
+
+    @staticmethod
+    def _bind_device(s, device_id: str, uid: str, stamp: str) -> None:
+        exists = s.get(DeviceBindingRow, {"device_id": device_id, "uid": uid})
+        if exists is None:
+            s.add(DeviceBindingRow(device_id=device_id, uid=uid, created_at=stamp))
+
+    @staticmethod
+    def _account(row: UserRow) -> AccountRecord:
+        return AccountRecord(
+            accountId=row.uid,
+            nickname=row.nickname,
+            avatarUrl=row.avatar_url,
+            balance=row.balance,
+            reallocationsUsed=row.reallocations_used,
+            createdAt=row.created_at,
+            deviceId=row.device_id,
+            ipHash=row.ip_hash,
+            status=row.status,  # type: ignore[arg-type]
+            riskFlags=list(row.risk_flags or []),
+            source=row.source,  # type: ignore[arg-type]
+            initialGranted=row.initial_granted,
+            lastSeenAt=row.last_seen_at,
+        )
+
+    def accounts_on_device(self, device_id: str) -> set[str]:
+        with db_session() as s:
+            rows = s.scalars(
+                select(DeviceBindingRow.uid).where(DeviceBindingRow.device_id == device_id)
+            ).all()
+            return set(rows)
+
+    def get_account(self, account_id: str) -> AccountRecord | None:
+        with db_session() as s:
+            row = s.get(UserRow, account_id)
+            return self._account(row) if row else None
+
+    def list_accounts(self) -> list[AccountRecord]:
+        with db_session() as s:
+            return [self._account(row) for row in s.scalars(select(UserRow)).all()]
+
+    def account_map(self) -> dict[str, AccountRecord]:
+        return {record.accountId: record for record in self.list_accounts()}
+
+    def ensure_user(
+        self,
+        *,
+        nickname: str,
+        source: str,
+        device_id: str | None = None,
+        ip_hash: str | None = None,
+        avatar_url: str | None = None,
+    ) -> AccountRecord:
+        return self.account(
+            _uid(),
+            nickname,
+            device_id=device_id,
+            ip_hash=ip_hash,
+            source=source,
+            avatar_url=avatar_url,
+        )
+
+    def touch_user(self, uid: str) -> None:
+        with db_session() as s:
+            s.execute(update(UserRow).where(UserRow.uid == uid).values(last_seen_at=_now()))
+
+    def add_balance(self, uid: str, delta: int) -> int:
+        """唯一的余额变更入口：负数不允许把余额打成负值。"""
+        with db_session() as s:
+            row = s.get(UserRow, uid)
+            if row is None:
+                return 0
+            row.balance = max(0, row.balance + delta)
+            s.flush()
+            return row.balance
+
+    def add_flags(self, uid: str, flags: list[str]) -> list[str]:
+        if not flags:
+            return []
+        with db_session() as s:
+            row = s.get(UserRow, uid)
+            if row is None:
+                return []
+            row.risk_flags = sorted(set(row.risk_flags or []) | set(flags))
+            s.flush()
+            return list(row.risk_flags)
+
+    def bump_reallocations(self, uid: str) -> int:
+        with db_session() as s:
+            row = s.get(UserRow, uid)
+            if row is None:
+                return 0
+            row.reallocations_used += 1
+            s.flush()
+            return row.reallocations_used
+
+    def set_reallocations(self, uid: str, value: int) -> None:
+        with db_session() as s:
+            s.execute(
+                update(UserRow).where(UserRow.uid == uid).values(reallocations_used=value)
+            )
+
+    def set_user_status(self, uid: str, status: str) -> None:
+        with db_session() as s:
+            s.execute(update(UserRow).where(UserRow.uid == uid).values(status=status))
+
+    # —— 身份 ——
+
+    def uid_for_identity(self, provider: str, external_id: str) -> str | None:
+        with db_session() as s:
+            row = s.get(UserIdentityRow, {"provider": provider, "external_id": external_id})
+            if row is None:
+                return None
+            return row.uid if s.get(UserRow, row.uid) else None
+
+    def bind_identity(
+        self,
+        uid: str,
+        provider: str,
+        external_id: str,
+        nickname: str | None = None,
+    ) -> UserIdentityRecord:
+        stamp = _now()
+        with db_session() as s:
+            row = s.get(UserIdentityRow, {"provider": provider, "external_id": external_id})
+            if row is None:
+                row = UserIdentityRow(
+                    provider=provider,
+                    external_id=external_id,
+                    uid=uid,
+                    nickname=nickname,
+                    created_at=stamp,
+                    last_used_at=stamp,
+                )
+                s.add(row)
+            else:
+                row.uid = uid
+                row.last_used_at = stamp
+                if nickname:
+                    row.nickname = nickname
+            s.flush()
+            return UserIdentityRecord(
+                uid=row.uid,
+                provider=row.provider,
+                externalId=row.external_id,
+                nickname=row.nickname,
+                createdAt=row.created_at,
+                lastUsedAt=row.last_used_at,
+            )
+
+    def identities_of(self, uid: str) -> list[UserIdentityRecord]:
+        with db_session() as s:
+            rows = s.scalars(select(UserIdentityRow).where(UserIdentityRow.uid == uid)).all()
+            return [
+                UserIdentityRecord(
+                    uid=row.uid,
+                    provider=row.provider,
+                    externalId=row.external_id,
+                    nickname=row.nickname,
+                    createdAt=row.created_at,
+                    lastUsedAt=row.last_used_at,
+                )
+                for row in rows
+            ]
+
+    def merge_users(self, keep_uid: str, drop_uid: str) -> AccountRecord:
+        """合并：持仓/投票/评语/发钞/身份全部迁到 keep，余额按去重后的额度结算。"""
+        if keep_uid == drop_uid:
+            return self.get_account(keep_uid)  # type: ignore[return-value]
+        grant = event_config.initial_notes * event_config.note_value
+        with db_session() as s:
+            keep = s.get(UserRow, keep_uid)
+            drop = s.get(UserRow, drop_uid)
+            if keep is None or drop is None:
+                return self._account(keep or drop)  # type: ignore[arg-type]
+
+            duplicate = grant if (keep.initial_granted and drop.initial_granted) else 0
+            keep.balance = max(0, keep.balance + drop.balance - duplicate)
+            keep.reallocations_used = max(keep.reallocations_used, drop.reallocations_used)
+            keep.risk_flags = sorted(set(keep.risk_flags or []) | set(drop.risk_flags or []))
+            if drop.status == "frozen":
+                keep.status = "frozen"
+            keep.created_at = min(keep.created_at, drop.created_at)
+            keep.last_seen_at = max(
+                [stamp for stamp in (keep.last_seen_at, drop.last_seen_at) if stamp], default=None
+            )
+
+            # 持仓合并
+            for holding in s.scalars(
+                select(HoldingRow).where(HoldingRow.account_id == drop_uid)
+            ).all():
+                target = s.get(HoldingRow, {"account_id": keep_uid, "work_id": holding.work_id})
+                if target is None:
+                    s.add(
+                        HoldingRow(
+                            account_id=keep_uid,
+                            work_id=holding.work_id,
+                            amount=holding.amount,
+                            updated_at=_now(),
+                        )
+                    )
+                else:
+                    target.amount += holding.amount
+                s.delete(holding)
+
+            # 流水迁移
+            s.execute(
+                update(InvestmentRow)
+                .where(InvestmentRow.account_id == drop_uid)
+                .values(account_id=keep_uid)
+            )
+            s.execute(
+                update(ReviewRow).where(ReviewRow.account_id == drop_uid).values(account_id=keep_uid)
+            )
+            s.execute(
+                update(ShareClaimRow)
+                .where(ShareClaimRow.account_id == drop_uid)
+                .values(account_id=keep_uid)
+            )
+            s.execute(
+                update(ShareIntentRow)
+                .where(ShareIntentRow.account_id == drop_uid)
+                .values(account_id=keep_uid)
+            )
+            s.execute(
+                update(UserEventRow).where(UserEventRow.uid == drop_uid).values(uid=keep_uid)
+            )
+            s.execute(
+                update(UserIdentityRow)
+                .where(UserIdentityRow.uid == drop_uid)
+                .values(uid=keep_uid)
+            )
+            s.execute(
+                update(DeviceBindingRow)
+                .where(DeviceBindingRow.uid == drop_uid)
+                .values(uid=keep_uid)
+            )
+
+            s.delete(drop)
+            s.flush()
+            return self._account(keep)
+
+    # —— 事件流 ——
+
+    def add_event(
+        self, uid: str, event_type: str, *, payload: dict[str, object] | None = None, ctx=None
+    ) -> UserEventRecord:
+        record = UserEventRecord(
+            eventId=str(uuid.uuid4()),
+            uid=uid,
+            type=event_type,
+            payload=payload,
+            ipHash=getattr(ctx, "ipHash", None),
+            deviceId=getattr(ctx, "deviceId", None),
+            userAgent=getattr(ctx, "userAgent", None),
+            requestId=getattr(ctx, "requestId", None),
+            createdAt=_now(),
+        )
+        with db_session() as s:
+            s.add(
+                UserEventRow(
+                    event_id=record.eventId,
+                    uid=record.uid,
+                    type=record.type,
+                    payload=record.payload,
+                    ip_hash=record.ipHash,
+                    device_id=record.deviceId,
+                    user_agent=record.userAgent,
+                    request_id=record.requestId,
+                    created_at=record.createdAt,
+                )
+            )
+        return record
+
+    def list_user_events(
+        self, *, uid: str | None = None, event_type: str | None = None, limit: int = 100
+    ) -> list[UserEventRecord]:
+        stmt = select(UserEventRow).order_by(UserEventRow.seq.desc())
+        if uid:
+            stmt = stmt.where(UserEventRow.uid == uid)
+        if event_type:
+            stmt = stmt.where(UserEventRow.type == event_type)
+        with db_session() as s:
+            rows = s.scalars(stmt.limit(limit)).all()
+            return [
+                UserEventRecord(
+                    eventId=row.event_id,
+                    uid=row.uid,
+                    type=row.type,
+                    payload=row.payload,
+                    ipHash=row.ip_hash,
+                    deviceId=row.device_id,
+                    userAgent=row.user_agent,
+                    requestId=row.request_id,
+                    createdAt=row.created_at,
+                )
+                for row in rows
+            ]
+
+    def user_stats(self, uid: str) -> dict[str, int]:
+        with db_session() as s:
+            invested = s.scalar(
+                select(func.count())
+                .select_from(HoldingRow)
+                .where(HoldingRow.account_id == uid, HoldingRow.amount > 0)
+            )
+            votes = s.scalar(
+                select(func.count())
+                .select_from(InvestmentRow)
+                .where(InvestmentRow.account_id == uid, InvestmentRow.status == "valid")
+            )
+            spent = s.scalar(
+                select(func.coalesce(func.sum(InvestmentRow.amount), 0)).where(
+                    InvestmentRow.account_id == uid, InvestmentRow.status == "valid"
+                )
+            )
+            reviews = s.scalar(
+                select(func.count()).select_from(ReviewRow).where(ReviewRow.account_id == uid)
+            )
+            shares = s.scalar(
+                select(func.count())
+                .select_from(ShareClaimRow)
+                .where(ShareClaimRow.account_id == uid)
+            )
+            works = s.scalar(
+                select(func.count()).select_from(WorkRow).where(WorkRow.author_id == uid)
+            )
+        return {
+            "investedWorks": int(invested or 0),
+            "votesCast": int(votes or 0),
+            "notesSpent": int(spent or 0),
+            "reviewsWritten": int(reviews or 0),
+            "sharesClaimed": int(shares or 0),
+            "worksSubmitted": int(works or 0),
+        }
+
+    # —— 审计 ——
+
+    def add_audit(self, record: AuditRecord) -> AuditRecord:
+        with db_session() as s:
+            s.add(
+                AuditRow(
+                    audit_id=record.auditId,
+                    action=record.action,
+                    actor_id=record.actorId,
+                    target=record.target,
+                    outcome=record.outcome,
+                    detail=record.detail,
+                    ip_hash=record.ipHash,
+                    device_id=record.deviceId,
+                    user_agent=record.userAgent,
+                    request_id=record.requestId,
+                    created_at=record.createdAt,
+                )
+            )
+        return record
+
+    def list_audit(self, *, limit: int = 50, action: str | None = None) -> list[AuditRecord]:
+        stmt = select(AuditRow).order_by(AuditRow.seq.desc())
+        if action:
+            stmt = stmt.where(AuditRow.action == action)
+        with db_session() as s:
+            rows = s.scalars(stmt.limit(limit)).all()
+            return [
+                AuditRecord(
+                    auditId=row.audit_id,
+                    action=row.action,
+                    actorId=row.actor_id,
+                    target=row.target,
+                    outcome=row.outcome,  # type: ignore[arg-type]
+                    detail=row.detail,
+                    ipHash=row.ip_hash,
+                    deviceId=row.device_id,
+                    userAgent=row.user_agent,
+                    requestId=row.request_id,
+                    createdAt=row.created_at,
+                )
+                for row in rows
+            ]
+
+    def audit_page(self, *, limit: int = 50, action: str | None = None) -> list[AuditRecord]:
+        return self.list_audit(limit=limit, action=action)
+
+    def count_audit(self, action: str | None = None) -> int:
+        stmt = select(func.count()).select_from(AuditRow)
+        if action:
+            stmt = stmt.where(AuditRow.action == action)
+        with db_session() as s:
+            return int(s.scalar(stmt) or 0)
+
+    # —— 分享凭证 ——
+
+    def create_share_intent(self, *, account_id: str, ttl_seconds: int) -> ShareIntentRecord:
+        stamp = now()
+        record = ShareIntentRecord(
+            intentId=str(uuid.uuid4()),
+            accountId=account_id,
+            createdAt=iso(stamp),
+            expiresAt=iso(stamp + timedelta(seconds=ttl_seconds)),
+        )
+        with db_session() as s:
+            s.add(
+                ShareIntentRow(
+                    intent_id=record.intentId,
+                    account_id=record.accountId,
+                    created_at=record.createdAt,
+                    expires_at=record.expiresAt,
+                )
+            )
+        return record
+
+    def redeem_share_intent(self, intent_id: str, account_id: str) -> ShareIntentRecord | None:
+        stamp = _now()
+        with db_session() as s:
+            row = s.get(ShareIntentRow, intent_id)
+            if row is None or row.account_id != account_id or row.used_at is not None:
+                return None
+            if row.expires_at <= stamp:
+                return None
+            row.used_at = stamp
+            s.flush()
+            return ShareIntentRecord(
+                intentId=row.intent_id,
+                accountId=row.account_id,
+                createdAt=row.created_at,
+                expiresAt=row.expires_at,
+                usedAt=row.used_at,
+            )
+
+    # —— 作品 ——
+
+    def put_work(self, record: WorkRecord) -> WorkRecord:
+        with db_session() as s:
+            row = s.get(WorkRow, record.workId)
+            values = dict(
+                number=record.number,
+                title=record.title,
+                description=record.description,
+                category=record.category,
+                cover_url=record.coverUrl,
+                demo_url=record.demoUrl,
+                video_url=record.videoUrl,
+                token_pay=record.tokenPay,
+                author=record.author,
+                author_id=record.authorId,
+                avatar_url=record.avatarUrl,
+                status=record.status,
+                reject_reason=record.rejectReason,
+                halted_reason=record.haltedReason,
+                created_at=record.createdAt,
+            )
+            if row is None:
+                s.add(WorkRow(work_id=record.workId, **values))
+            else:
+                for key, value in values.items():
+                    setattr(row, key, value)
+        return record
+
+    def set_work_status(
+        self,
+        work_id: str,
+        status: str,
+        *,
+        reject_reason: str | None = None,
+        halted_reason: str | None = None,
+    ) -> None:
+        with db_session() as s:
+            s.execute(
+                update(WorkRow)
+                .where(WorkRow.work_id == work_id)
+                .values(status=status, reject_reason=reject_reason, halted_reason=halted_reason)
+            )
+
+    @staticmethod
+    def _work(row: WorkRow) -> WorkRecord:
+        return WorkRecord(
+            workId=row.work_id,
+            number=row.number,
+            title=row.title,
+            description=row.description,
+            category=row.category,
+            coverUrl=row.cover_url,
+            demoUrl=row.demo_url,
+            videoUrl=row.video_url,
+            tokenPay=row.token_pay,
+            author=row.author,
+            authorId=row.author_id,
+            avatarUrl=row.avatar_url,
+            status=row.status,  # type: ignore[arg-type]
+            rejectReason=row.reject_reason,
+            haltedReason=row.halted_reason,
+            createdAt=row.created_at,
+        )
+
+    def get_work(self, work_id: str) -> WorkRecord | None:
+        with db_session() as s:
+            row = s.get(WorkRow, work_id)
+            return self._work(row) if row else None
+
+    def list_works(self, *, status: str | None = None) -> list[WorkRecord]:
+        stmt = select(WorkRow).order_by(WorkRow.number)
+        if status:
+            stmt = stmt.where(WorkRow.status == status)
+        with db_session() as s:
+            return [self._work(row) for row in s.scalars(stmt).all()]
+
+    def work_map(self) -> dict[str, WorkRecord]:
+        return {record.workId: record for record in self.list_works()}
+
+    def count_works(self, *, author_id: str | None = None, status: str | None = None) -> int:
+        stmt = select(func.count()).select_from(WorkRow)
+        if author_id:
+            stmt = stmt.where(WorkRow.author_id == author_id)
+        if status:
+            stmt = stmt.where(WorkRow.status == status)
+        with db_session() as s:
+            return int(s.scalar(stmt) or 0)
+
+    def next_number(self) -> str:
+        return f"VIBE-{self.count_works() + 1:03d}"
+
+    # —— 持仓 ——
+
+    def holding(self, account_id: str, work_id: str) -> int:
+        with db_session() as s:
+            row = s.get(HoldingRow, {"account_id": account_id, "work_id": work_id})
+            return row.amount if row else 0
+
+    def holdings_of(self, account_id: str) -> list[Holding]:
+        with db_session() as s:
+            rows = s.scalars(
+                select(HoldingRow).where(
+                    HoldingRow.account_id == account_id, HoldingRow.amount > 0
+                )
+            ).all()
+            return [Holding(workId=row.work_id, amount=row.amount) for row in rows]
+
+    def distinct_holdings(self, account_id: str) -> int:
+        with db_session() as s:
+            return int(
+                s.scalar(
+                    select(func.count())
+                    .select_from(HoldingRow)
+                    .where(HoldingRow.account_id == account_id, HoldingRow.amount > 0)
+                )
+                or 0
+            )
+
+    def holding_map(self) -> dict[tuple[str, str], int]:
+        with db_session() as s:
+            rows = s.scalars(select(HoldingRow).where(HoldingRow.amount > 0)).all()
+            return {(row.account_id, row.work_id): row.amount for row in rows}
+
+    def set_holding(self, account_id: str, work_id: str, amount: int) -> None:
+        with db_session() as s:
+            row = s.get(HoldingRow, {"account_id": account_id, "work_id": work_id})
+            if amount > 0:
+                if row is None:
+                    s.add(
+                        HoldingRow(
+                            account_id=account_id,
+                            work_id=work_id,
+                            amount=amount,
+                            updated_at=_now(),
+                        )
+                    )
+                else:
+                    row.amount = amount
+                    row.updated_at = _now()
+            elif row is not None:
+                s.delete(row)
+
+    def votes_for(self, work_id: str) -> int:
+        with db_session() as s:
+            return int(
+                s.scalar(
+                    select(func.coalesce(func.sum(InvestmentRow.amount), 0)).where(
+                        InvestmentRow.work_id == work_id, InvestmentRow.status == "valid"
+                    )
+                )
+                or 0
+            )
+
+    # —— 投票 ——
+
+    def add_investment(
+        self,
+        *,
+        account_id: str,
+        work_id: str,
+        amount: int,
+        comment: str,
+        idempotency_key: str | None = None,
+        ip_hash: str | None = None,
+        device_id: str | None = None,
+        flags: list[str] | None = None,
+    ) -> InvestmentRecord:
+        stamp = _now()
+        record = InvestmentRecord(
+            investmentId=str(uuid.uuid4()),
+            accountId=account_id,
+            workId=work_id,
+            amount=amount,
+            comment=comment,
+            status="valid",
+            idempotencyKey=idempotency_key,
+            createdAt=stamp,
+            ipHash=ip_hash,
+            deviceId=device_id,
+            flags=list(flags or []),
+        )
+        with db_session() as s:
+            s.add(
+                InvestmentRow(
+                    investment_id=record.investmentId,
+                    account_id=account_id,
+                    work_id=work_id,
+                    amount=amount,
+                    comment=comment,
+                    status="valid",
+                    idempotency_key=idempotency_key,
+                    ip_hash=ip_hash,
+                    device_id=device_id,
+                    flags=record.flags,
+                    created_at=stamp,
+                )
+            )
+            held = s.get(HoldingRow, {"account_id": account_id, "work_id": work_id})
+            if held is None:
+                s.add(
+                    HoldingRow(
+                        account_id=account_id,
+                        work_id=work_id,
+                        amount=amount,
+                        updated_at=stamp,
+                    )
+                )
+            else:
+                held.amount += amount
+                held.updated_at = stamp
+
+            work = s.get(WorkRow, work_id)
+            account = s.get(UserRow, account_id)
+            if work is not None and account is not None:
+                s.add(
+                    FeedRow(
+                        work_id=work.work_id,
+                        title=work.title,
+                        number=work.number,
+                        nickname=account.nickname,
+                        avatar_url=account.avatar_url,
+                        created_at=stamp,
+                    )
+                )
+        return record
+
+    def get_investment(self, investment_id: str) -> InvestmentRecord | None:
+        with db_session() as s:
+            row = s.scalar(
+                select(InvestmentRow).where(InvestmentRow.investment_id == investment_id)
+            )
+            return self._investment(row) if row else None
+
+    def list_investments(
+        self, *, work_id: str | None = None, account_id: str | None = None, limit: int = 2000
+    ) -> list[InvestmentRecord]:
+        stmt = select(InvestmentRow).order_by(InvestmentRow.seq.desc())
+        if work_id:
+            stmt = stmt.where(InvestmentRow.work_id == work_id)
+        if account_id:
+            stmt = stmt.where(InvestmentRow.account_id == account_id)
+        with db_session() as s:
+            return [self._investment(row) for row in s.scalars(stmt.limit(limit)).all()]
+
+    @staticmethod
+    def _investment(row: InvestmentRow) -> InvestmentRecord:
+        return InvestmentRecord(
+            investmentId=row.investment_id,
+            accountId=row.account_id,
+            workId=row.work_id,
+            amount=row.amount,
+            comment=row.comment,
+            status=row.status,  # type: ignore[arg-type]
+            excludedReason=row.excluded_reason,
+            idempotencyKey=row.idempotency_key,
+            createdAt=row.created_at,
+            ipHash=row.ip_hash,
+            deviceId=row.device_id,
+            flags=list(row.flags or []),
+        )
+
+    def exclude_investment(self, investment_id: str, reason: str) -> tuple[InvestmentRecord, int] | None:
+        """剔除一条投票：状态改 excluded、持仓扣回、余额退回，全部在一个事务里。"""
+        with db_session() as s:
+            row = s.scalar(
+                select(InvestmentRow).where(InvestmentRow.investment_id == investment_id)
+            )
+            if row is None:
+                return None
+            if row.status != "excluded":
+                row.status = "excluded"
+                row.excluded_reason = reason
+                held = s.get(
+                    HoldingRow, {"account_id": row.account_id, "work_id": row.work_id}
+                )
+                if held is not None:
+                    held.amount = max(0, held.amount - row.amount)
+                    if held.amount == 0:
+                        s.delete(held)
+                account = s.get(UserRow, row.account_id)
+                balance = account.balance if account else 0
+                if account is not None:
+                    account.balance += row.amount
+                    balance = account.balance
+                s.flush()
+                return self._investment(row), balance
+            s.flush()
+            account = s.get(UserRow, row.account_id)
+            return self._investment(row), (account.balance if account else 0)
+
+    # —— 评语 ——
+
+    def add_review(
+        self, *, account_id: str, work_id: str, comment: str, idempotency_key: str | None = None
+    ) -> ReviewRecord:
+        if idempotency_key:
+            cached = self.idem_get(f"review:{account_id}:{idempotency_key}")
+            if isinstance(cached, ReviewRecord):
+                return cached
+        record = ReviewRecord(
+            reviewId=str(uuid.uuid4()),
+            accountId=account_id,
+            workId=work_id,
+            comment=comment,
+            status="published",
+            createdAt=_now(),
+        )
+        with db_session() as s:
+            s.add(
+                ReviewRow(
+                    review_id=record.reviewId,
+                    account_id=account_id,
+                    work_id=work_id,
+                    comment=comment,
+                    status="published",
+                    created_at=record.createdAt,
+                )
+            )
+        if idempotency_key:
+            self.idem_set(f"review:{account_id}:{idempotency_key}", record)
+        return record
+
+    def list_reviews(
+        self, *, status: str | None = None, limit: int = 5000
+    ) -> list[ReviewRecord]:
+        stmt = select(ReviewRow).order_by(ReviewRow.seq.desc())
+        if status:
+            stmt = stmt.where(ReviewRow.status == status)
+        with db_session() as s:
+            rows = s.scalars(stmt.limit(limit)).all()
+            return [
+                ReviewRecord(
+                    reviewId=row.review_id,
+                    accountId=row.account_id,
+                    workId=row.work_id,
+                    comment=row.comment,
+                    status=row.status,  # type: ignore[arg-type]
+                    createdAt=row.created_at,
+                )
+                for row in rows
+            ]
+
+    def get_review(self, review_id: str) -> ReviewRecord | None:
+        with db_session() as s:
+            row = s.scalar(select(ReviewRow).where(ReviewRow.review_id == review_id))
+            if row is None:
+                return None
+            return ReviewRecord(
+                reviewId=row.review_id,
+                accountId=row.account_id,
+                workId=row.work_id,
+                comment=row.comment,
+                status=row.status,  # type: ignore[arg-type]
+                createdAt=row.created_at,
+            )
+
+    def set_review_status(self, review_id: str, status: str) -> ReviewRecord | None:
+        with db_session() as s:
+            row = s.scalar(select(ReviewRow).where(ReviewRow.review_id == review_id))
+            if row is None:
+                return None
+            row.status = status
+            s.flush()
+            return ReviewRecord(
+                reviewId=row.review_id,
+                accountId=row.account_id,
+                workId=row.work_id,
+                comment=row.comment,
+                status=row.status,  # type: ignore[arg-type]
+                createdAt=row.created_at,
+            )
+
+    # —— 发钞记账 ——
+
+    def add_share_claim(self, *, account_id: str, notes: int = 1) -> ShareClaimRecord:
+        stamp = _now()
+        record = ShareClaimRecord(
+            accountId=account_id, day=beijing_day(now()), notes=notes, createdAt=stamp
+        )
+        with db_session() as s:
+            s.add(
+                ShareClaimRow(
+                    account_id=account_id,
+                    day=record.day,
+                    notes=notes,
+                    created_at=stamp,
+                )
+            )
+        return record
+
+    def share_claims_today(self, account_id: str) -> int:
+        with db_session() as s:
+            return int(
+                s.scalar(
+                    select(func.count())
+                    .select_from(ShareClaimRow)
+                    .where(
+                        ShareClaimRow.account_id == account_id,
+                        ShareClaimRow.day == beijing_day(now()),
+                    )
+                )
+                or 0
+            )
+
+    # —— 快讯流 ——
+
+    def recent_feed(self, limit: int = 50) -> list[FeedRecord]:
+        with db_session() as s:
+            rows = s.scalars(select(FeedRow).order_by(FeedRow.seq.desc()).limit(limit)).all()
+            return [
+                FeedRecord(
+                    workId=row.work_id,
+                    title=row.title,
+                    number=row.number,
+                    nickname=row.nickname,
+                    avatarUrl=row.avatar_url,
+                    createdAt=row.created_at,
+                )
+                for row in rows
+            ]
+
+    # —— 幂等 ——
+
+    def idem_get(self, key: str) -> Any:
+        with db_session() as s:
+            row = s.get(IdempotencyRow, key)
+            if row is None:
+                return None
+        kind = row.payload.get("kind")
+        model = _IDEMPOTENT_TYPES.get(str(kind))
+        data = row.payload.get("data")
+        if model is None or data is None:
+            return None
+        return model(**data)
+
+    def idem_set(self, key: str, value: Any) -> None:
+        payload: dict[str, Any]
+        if hasattr(value, "model_dump"):
+            payload = {"kind": type(value).__name__, "data": value.model_dump()}
+        else:  # pragma: no cover - 不该发生
+            payload = {"kind": type(value).__name__, "data": dict(value)}
+        with db_session() as s:
+            row = s.get(IdempotencyRow, key)
+            if row is None:
+                s.add(IdempotencyRow(key=key, payload=payload, created_at=_now()))
+            else:
+                row.payload = payload
+
+    def purge_idempotency(self, keep_hours: int = 48) -> int:
+        from datetime import datetime, timezone
+
+        cutoff = datetime.now(tz=timezone.utc) - timedelta(hours=keep_hours)
+        stamp = cutoff.isoformat().replace("+00:00", "Z")
+        with db_session() as s:
+            result = s.execute(delete(IdempotencyRow).where(IdempotencyRow.created_at < stamp))
+            return int(result.rowcount or 0)

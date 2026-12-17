@@ -35,21 +35,7 @@ categories: list[str] = [
     "其他",
 ]
 
-# 12 件演示作品，覆盖各分类，避免大厅空着
-_SEED: list[tuple[str, str, str, str, bool]] = [
-    ("猫猫驾驶舱", "阿木", "AI 游戏", "让猫咪当你的副驾，用声音驾驶飞船穿过星云。", False),
-    ("浮岛书店", "林一", "AI 工具", "把读过的书，变成一座可以慢慢逛的云上书店。", False),
-    ("唱片时光机", "小磁带", "其他", "把一段回忆压成一张会唱歌的私人唱片。", True),
-    ("鲸落之前", "一颗蓝莓", "视频", "一头鲸鱼回到夜空的最后五分钟。", False),
-    ("像素小助手", "椰子汽水", "办公", "在复古电脑里整理一天的灵感碎片。", False),
-    ("开往云端", "北川", "视频", "用童年记忆生成一段穿过青山的火车旅程。", False),
-    ("大鹅下班了", "栗子", "AI 游戏", "带办公室的大鹅准时打卡下班。", False),
-    ("听见颜色", "小卷", "其他", "把照片的色彩翻译成音乐。", True),
-    ("竹林电台", "半糖", "Personal Agent", "收听小熊猫的森林晚安故事。", False),
-    ("调色板", "冬青", "AI 工具", "上传风景照，提取一套适合海报的主题色。", False),
-    ("手帐", "小满", "办公", "将一天的碎片笔记整理成插画日记。", False),
-    ("小队", "西柚", "AI 游戏", "指挥三只小机器人合作修好飞船。", False),
-]
+from app.store.seed import SEED_WORKS
 
 
 class Store:
@@ -77,7 +63,7 @@ class Store:
 
     def _seed(self) -> None:
         stamp = iso(now())
-        for index, (title, author, category, description, token_pay) in enumerate(_SEED, start=1):
+        for index, (title, author, category, description, token_pay) in enumerate(SEED_WORKS, start=1):
             seq = f"{index:03d}"
             self.works[f"w-{seq}"] = WorkRecord(
                 workId=f"w-{seq}",
@@ -439,6 +425,148 @@ class Store:
             for claim in self.share_claims
             if claim.accountId == account_id and claim.day == today
         )
+
+    # —— 访问器接口（与 SqlStore 同形，路由层只认这套） ——
+
+    def get_account(self, account_id: str) -> AccountRecord | None:
+        return self.accounts.get(account_id)
+
+    def list_accounts(self) -> list[AccountRecord]:
+        return list(self.accounts.values())
+
+    def account_map(self) -> dict[str, AccountRecord]:
+        return dict(self.accounts)
+
+    def add_balance(self, uid: str, delta: int) -> int:
+        record = self.accounts[uid]
+        record.balance += delta
+        return record.balance
+
+    def add_flags(self, uid: str, flags: list[str]) -> list[str]:
+        record = self.accounts[uid]
+        record.riskFlags = sorted(set(record.riskFlags) | set(flags))
+        return record.riskFlags
+
+    def bump_reallocations(self, uid: str, delta: int = 1) -> int:
+        record = self.accounts[uid]
+        record.reallocationsUsed += delta
+        return record.reallocationsUsed
+
+    def set_reallocations(self, uid: str, value: int) -> None:
+        self.accounts[uid].reallocationsUsed = value
+
+    def set_user_status(self, uid: str, status: str) -> None:
+        self.accounts[uid].status = status  # type: ignore[assignment]
+
+    def get_work(self, work_id: str) -> WorkRecord | None:
+        return self.works.get(work_id)
+
+    def list_works(self, *, status: str | None = None) -> list[WorkRecord]:
+        works = sorted(self.works.values(), key=lambda work: work.number)
+        return [work for work in works if not status or work.status == status]
+
+    def work_map(self) -> dict[str, WorkRecord]:
+        return dict(self.works)
+
+    def put_work(self, record: WorkRecord) -> WorkRecord:
+        self.works[record.workId] = record
+        return record
+
+    def set_work_status(
+        self,
+        work_id: str,
+        status: str,
+        *,
+        reject_reason: str | None = None,
+        halted_reason: str | None = None,
+    ) -> None:
+        record = self.works[work_id]
+        record.status = status  # type: ignore[assignment]
+        record.rejectReason = reject_reason
+        record.haltedReason = halted_reason
+
+    def count_works(self, *, author_id: str | None = None, status: str | None = None) -> int:
+        return sum(
+            1
+            for work in self.works.values()
+            if (not author_id or work.authorId == author_id)
+            and (not status or work.status == status)
+        )
+
+    def list_reviews(self, *, status: str | None = None, limit: int = 5000) -> list[ReviewRecord]:
+        rows = [row for row in reversed(self.reviews) if not status or row.status == status]
+        return rows[:limit]
+
+    def get_review(self, review_id: str) -> ReviewRecord | None:
+        return next((row for row in self.reviews if row.reviewId == review_id), None)
+
+    def set_review_status(self, review_id: str, status: str) -> ReviewRecord | None:
+        record = self.get_review(review_id)
+        if record is not None:
+            record.status = status  # type: ignore[assignment]
+        return record
+
+    def list_investments(
+        self, *, work_id: str | None = None, account_id: str | None = None, limit: int = 2000
+    ) -> list[InvestmentRecord]:
+        rows = [
+            row
+            for row in reversed(self.investments)
+            if (not work_id or row.workId == work_id)
+            and (not account_id or row.accountId == account_id)
+        ]
+        return rows[:limit]
+
+    def get_investment(self, investment_id: str) -> InvestmentRecord | None:
+        return next(
+            (row for row in self.investments if row.investmentId == investment_id), None
+        )
+
+    def exclude_investment(
+        self, investment_id: str, reason: str
+    ) -> tuple[InvestmentRecord, int] | None:
+        record = self.get_investment(investment_id)
+        if record is None:
+            return None
+        if record.status != "excluded":
+            record.status = "excluded"
+            record.excludedReason = reason
+            held = self.holding(record.accountId, record.workId)
+            self.set_holding(record.accountId, record.workId, max(0, held - record.amount))
+            balance = self.add_balance(record.accountId, record.amount)
+            return record, balance
+        return record, self.accounts[record.accountId].balance
+
+    def list_user_events(
+        self, *, uid: str | None = None, event_type: str | None = None, limit: int = 100
+    ) -> list[UserEventRecord]:
+        rows = [
+            event
+            for event in reversed(self.user_events)
+            if (not uid or event.uid == uid) and (not event_type or event.type == event_type)
+        ]
+        return rows[:limit]
+
+    def list_audit(self, *, limit: int = 50, action: str | None = None) -> list[AuditRecord]:
+        return self.audit_page(limit=limit, action=action)
+
+    def count_audit(self, action: str | None = None) -> int:
+        return sum(1 for row in self.audit if not action or row.action == action)
+
+    def holding_map(self) -> dict[tuple[str, str], int]:
+        return dict(self.holdings)
+
+    def recent_feed(self, limit: int = 50) -> list[FeedRecord]:
+        return self.feed[:limit]
+
+    def idem_get(self, key: str):
+        return self.idempotency.get(key)
+
+    def idem_set(self, key: str, value) -> None:
+        self.idempotency[key] = value
+
+    def purge_idempotency(self, keep_hours: int = 48) -> int:
+        return 0
 
     # —— 序列化 ——
 

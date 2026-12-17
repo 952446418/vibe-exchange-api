@@ -31,7 +31,7 @@ def create_review(
     limiter.hit("review", account_id=account.accountId, ip_hash=ctx.ipHash)
     if account.status == "frozen":
         raise forbidden("账号因异常投票被暂停，请联系活动运营")
-    if workId not in store.works:
+    if store.get_work(workId) is None:
         raise not_found("作品不存在")
     comment = payload.comment.strip()
     assert_comment(comment)

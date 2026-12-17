@@ -13,7 +13,7 @@ from app.domain.clock import now
 from app.models import AccountRecord
 
 if TYPE_CHECKING:  # pragma: no cover
-    from app.store.memory import Store
+    from app.store import MemoryStore as Store
 
 FLAG_LABELS: dict[str, str] = {
     "FRESH_ACCOUNT": "注册 15 分钟内就开始投票",
@@ -58,7 +58,7 @@ def assess_registration(*, device_id: str | None, ip_hash: str, store: "Store") 
     if device_id and len(store.accounts_on_device(device_id)) >= DEVICE_ACCOUNT_LIMIT:
         flags.append("ACCOUNT_FARM")
     same_ip = sum(
-        1 for account in store.accounts.values() if account.ipHash and account.ipHash == ip_hash
+        1 for account in store.list_accounts() if account.ipHash and account.ipHash == ip_hash
     )
     if same_ip >= IP_ACCOUNT_LIMIT:
         flags.append("ACCOUNT_FARM")
@@ -86,8 +86,8 @@ def assess_invest(
 
     same_ip_accounts = {
         inv.accountId
-        for inv in store.investments
-        if inv.workId == work_id and inv.status == "valid" and inv.ipHash == ip_hash
+        for inv in store.list_investments(work_id=work_id)
+        if inv.status == "valid" and inv.ipHash == ip_hash
     }
     if len(same_ip_accounts) >= IP_CLUSTER_LIMIT:
         flags.append("IP_CLUSTER")
@@ -96,7 +96,7 @@ def assess_invest(
     if normalized:
         users = {
             inv.accountId
-            for inv in store.investments
+            for inv in store.list_investments()
             if inv.accountId != account.accountId and normalize_comment(inv.comment) == normalized
         }
         if len(users) >= COPIED_COMMENT_LIMIT:
@@ -104,7 +104,7 @@ def assess_invest(
 
     recent = [
         inv
-        for inv in store.investments
+        for inv in store.list_investments()
         if inv.accountId == account.accountId
         and inv.status == "valid"
         and _seconds_since(inv.createdAt) < RUSH_WINDOW_SECONDS
