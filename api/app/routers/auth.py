@@ -34,12 +34,16 @@ from app.errors import forbidden, invalid, need_login
 from app.models import AccountRecord, AuditRecord
 from app.schemas import (
     BindRequest,
+    CredentialsRequest,
+    CredentialsView,
     Envelope,
+    LoginRequest,
     RegisterRequest,
     Session,
     SsoLoginRequest,
     UserProfile,
 )
+from app.security import password as pwd
 from app.security import sso, tokens
 from app.security.context import CtxDep
 from app.security.ratelimit import limiter
@@ -273,7 +277,20 @@ def register(payload: RegisterRequest, ctx: CtxDep) -> Envelope[Session]:
         raise forbidden("正式活动请用 LinkGen 主站账号登录")
     _require_invite(payload.inviteCode)
 
+    email = pwd.normalize_email(payload.email)
+    password = payload.password or ""
+
+    # —— 正式注册：邮箱 + 密码 ——
+    if email or password:
+        problem = pwd.check_email(email) or pwd.check_strength(password)
+        if problem:
+            raise invalid(problem)
+        if store.user_by_email(email) is not None:
+            raise invalid("这个邮箱已经注册过了，直接登录就行", code="EMAIL_TAKEN")
+
     nickname = payload.nickname.strip()[:16]
+    if not nickname:
+        nickname = email.split("@")[0][:16] if email else ""
     if len(nickname) < 2:
         raise invalid("昵称至少 2 个字")
 
@@ -281,21 +298,120 @@ def register(payload: RegisterRequest, ctx: CtxDep) -> Envelope[Session]:
     flags = assess_registration(device_id=device_id, ip_hash=ctx.ipHash, store=store)
 
     account = store.ensure_user(
-        nickname=nickname, source="local", device_id=device_id, ip_hash=ctx.ipHash
+        nickname=nickname,
+        source="local",
+        device_id=device_id,
+        ip_hash=ctx.ipHash,
     )
+    if email:
+        try:
+            store.set_credentials(account.accountId, email, pwd.hash_password(password))
+        except ValueError as exc:
+            # 并发注册撞上同一邮箱（唯一索引兜底）：把刚建的空号冻结掉，别留可用的影子账号
+            if str(exc) == "EMAIL_TAKEN":
+                store.set_user_status(account.accountId, "frozen")
+                raise invalid(
+                    "这个邮箱已经注册过了，直接登录就行", code="EMAIL_TAKEN"
+                ) from None
+            raise invalid("注册失败，请稍后重试") from None
     if flags:
         store.add_flags(account.accountId, flags)
         account = store.account(account.accountId)
-    store.add_event(account.accountId, "user.register", payload={"source": "local"}, ctx=ctx)
+    store.add_event(
+        account.accountId,
+        "user.register",
+        payload={"source": "email" if email else "local"},
+        ctx=ctx,
+    )
 
     _audit(
         ctx,
         action="user.register",
         actor=account.accountId,
         target=device_id,
-        detail="; ".join(FLAG_LABELS.get(flag, flag) for flag in flags) or "活动内注册",
+        detail="; ".join(FLAG_LABELS.get(flag, flag) for flag in flags)
+        or ("邮箱注册" if email else "活动内注册"),
     )
     return Envelope(data=_session(account))
+
+
+@router.post("/auth/login", response_model=Envelope[Session], summary="邮箱密码登录")
+def login(payload: LoginRequest, ctx: CtxDep) -> Envelope[Session]:
+    """邮箱 + 密码换活动 token。
+
+    失败统一回「邮箱或密码不对」，不区分「这个邮箱没注册」——避免被拿来枚举账号。
+    """
+    limiter.hit("auth", account_id=None, ip_hash=ctx.ipHash)
+    email = pwd.normalize_email(payload.email)
+    if pwd.check_email(email):
+        raise invalid("邮箱或密码不对")
+
+    account = store.user_by_email(email)
+    if account is None:
+        raise invalid("邮箱或密码不对")
+    creds = store.credentials(account.accountId)
+    if not creds.get("hasPassword"):
+        raise invalid("这个账号还没设置密码，请先用邮箱注册或在「我的」里设置密码")
+    if account.status == "frozen":
+        raise forbidden("账号已被冻结，请联系活动运营")
+
+    ok = pwd.verify_password(payload.password, store.password_hash(account.accountId))
+    if not ok:
+        _audit(
+            ctx,
+            action="user.login_failed",
+            actor=account.accountId,
+            target=email,
+            detail="密码错误",
+        )
+        raise invalid("邮箱或密码不对")
+
+    store.touch_user(account.accountId)
+    store.add_event(account.accountId, "user.login", payload={"method": "password"}, ctx=ctx)
+    return Envelope(data=_session(store.account(account.accountId)))
+
+
+@router.get(
+    "/auth/credentials",
+    response_model=Envelope[CredentialsView],
+    summary="看当前账号有没有设密码",
+)
+def read_credentials(account: AccountDep) -> Envelope[CredentialsView]:
+    data = store.credentials(account.accountId)
+    return Envelope(data=CredentialsView(**data))
+
+
+@router.post(
+    "/auth/credentials",
+    response_model=Envelope[CredentialsView],
+    summary="设置/修改邮箱密码（游客号升格成正式账号）",
+)
+def write_credentials(
+    payload: CredentialsRequest, account: AccountDep, ctx: CtxDep
+) -> Envelope[CredentialsView]:
+    """已登录账号补邮箱密码：uid 不变，余额、持仓、投票全保留。"""
+    limiter.hit("auth", account_id=account.accountId, ip_hash=ctx.ipHash)
+    problem = pwd.check_email(payload.email) or pwd.check_strength(payload.password)
+    if problem:
+        raise invalid(problem)
+    email = pwd.normalize_email(payload.email)
+    try:
+        store.set_credentials(
+            account.accountId, email, pwd.hash_password(payload.password)
+        )
+    except ValueError as exc:
+        if str(exc) == "EMAIL_TAKEN":
+            raise invalid("这个邮箱已经被别的账号用了", code="EMAIL_TAKEN") from None
+        raise invalid("账号状态异常，请重新进入活动") from None
+
+    _audit(
+        ctx,
+        action="user.set_credentials",
+        actor=account.accountId,
+        target=email,
+        detail="设置或修改了登录邮箱密码",
+    )
+    return Envelope(data=CredentialsView(**store.credentials(account.accountId)))
 
 
 @router.get("/me", response_model=Envelope[UserProfile], summary="我的资料与行为统计")

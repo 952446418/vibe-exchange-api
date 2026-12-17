@@ -285,14 +285,40 @@ class Session(BaseModel):
 
 
 class RegisterRequest(BaseModel):
-    """活动内自建账号：主站 SSR 缺位时用它把链路跑通。
+    """活动内自建账号。
 
-    接主站后这个接口保留为「兑换活动 token」的入口，body 换成主站 ticket。
+    两种用法：
+    - **正式注册**：带 `email` + `password`，邮箱唯一、密码走 scrypt
+    - **游客/联调**：都不带，只给昵称就开号（旧行为，保留给测试与私有化部署）
     """
 
+    email: str = ""
+    password: str = ""
     nickname: str = ""
     inviteCode: str = ""
     deviceId: str | None = None
+
+
+class LoginRequest(BaseModel):
+    """邮箱 + 密码登录。"""
+
+    email: str
+    password: str
+
+
+class CredentialsRequest(BaseModel):
+    """给当前账号设置/修改邮箱密码（游客号升格成正式账号也走这里）。"""
+
+    email: str
+    password: str
+
+
+class CredentialsView(BaseModel):
+    """当前账号的登录凭据状态，前端据此显示「设置密码」还是「修改密码」。"""
+
+    email: str | None = None
+    hasPassword: bool = False
+    passwordUpdatedAt: str | None = None
 
 
 class SsoLoginRequest(BaseModel):

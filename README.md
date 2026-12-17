@@ -248,3 +248,20 @@ VIBE_CLOCK=2026-12-29T13:00:00+08:00 scripts/drill.sh   # 锁仓期：榜单隐�
 5. 体验金 ¥128 还是 ¥58
 6. 同分排序与并列名次处理
 7. 正式域名（暂定 `vibe.chali-ai.com`）与证书追加窗口
+
+## 登录与账号（自建，不依赖主站）
+
+活动账号完全由我们自己管理：邮箱 + 密码，密码 scrypt 加盐哈希，库表 `event_users.email / password_hash`。
+
+| 接口 | 用途 |
+|---|---|
+| `POST /auth/register` | 邮箱 + 密码注册（`nickname` 选填），首开即发 3 张百元票 |
+| `POST /auth/login` | 邮箱 + 密码登录，失败统一回「邮箱或密码不对」，不给枚举空间 |
+| `GET /auth/credentials` | 当前账号有没有设密码 |
+| `POST /auth/credentials` | 已登录账号补/改邮箱密码（游客号升格成正式账号，uid 与余额不变） |
+| `POST /auth/session` | 「先用游客身份逛逛」：按设备开号，之后可随时补邮箱密码 |
+
+- `VIBE_IDENTITY_MODE=local` 时关闭主站票据入口（`POST /auth/sso` 直接 403），正式活动按这个配。
+- 密码规则：8–128 位，必须同时有字母和数字；邮箱不区分大小写，唯一索引兜底。
+- 主站 `activityTicket` 相关代码保留但默认不走，将来要接只要把 `VIBE_SSO_SECRET` 填上、模式改回 `both`。
+

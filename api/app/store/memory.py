@@ -53,6 +53,8 @@ class Store:
 
     def reset(self) -> None:
         self.accounts: dict[str, AccountRecord] = {}
+        # 自建账号凭据：uid -> {email, passwordHash, passwordUpdatedAt}
+        self.credentials_by_uid: dict[str, dict] = {}
         self.works: dict[str, WorkRecord] = {}
         # key: (accountId, workId) -> amount
         self.holdings: dict[tuple[str, str], int] = {}
@@ -147,6 +149,42 @@ class Store:
 
     def accounts_on_device(self, device_id: str) -> set[str]:
         return set(self.devices.get(device_id, set()))
+
+    # —— 自建账号：邮箱 + 密码 ——
+
+    def user_by_email(self, email: str) -> AccountRecord | None:
+        email = (email or "").strip().lower()
+        if not email:
+            return None
+        for uid, data in self.credentials_by_uid.items():
+            if data.get("email") == email and uid in self.accounts:
+                return self.accounts[uid]
+        return None
+
+    def password_hash(self, uid: str) -> str | None:
+        data = self.credentials_by_uid.get(uid) or {}
+        return data.get("passwordHash")
+
+    def credentials(self, uid: str) -> dict:
+        data = self.credentials_by_uid.get(uid) or {}
+        return {
+            "email": data.get("email"),
+            "hasPassword": bool(data.get("passwordHash")),
+            "passwordUpdatedAt": data.get("passwordUpdatedAt"),
+        }
+
+    def set_credentials(self, uid: str, email: str, password_hash: str) -> None:
+        email = (email or "").strip().lower()
+        for other, data in self.credentials_by_uid.items():
+            if other != uid and data.get("email") == email:
+                raise ValueError("EMAIL_TAKEN")
+        if uid not in self.accounts:
+            raise ValueError("NO_USER")
+        self.credentials_by_uid[uid] = {
+            "email": email,
+            "passwordHash": password_hash,
+            "passwordUpdatedAt": iso(now()),
+        }
 
     # —— 用户身份（我们自己的 uid ←→ 外部身份）——
 

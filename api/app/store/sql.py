@@ -17,7 +17,7 @@ import uuid
 from datetime import timedelta
 from typing import Any
 
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import delete, func, select, text, update
 
 from app.config import beijing_day, event_config
 from app.db import engine as db_engine, session as db_session
@@ -95,8 +95,28 @@ class SqlStore:
         self._seed()
 
     def migrate(self) -> None:
-        """幂等建表（线上 prestart 用，不删数据）。"""
-        Base.metadata.create_all(db_engine())
+        """幂等建表 + 幂等补列（线上 prestart 用，不删数据）。
+
+        `create_all` 只建缺的表，不会给已有表加列；账号体系上的新字段靠下面的
+        `ADD COLUMN IF NOT EXISTS` 补，重复执行安全。
+        """
+        engine = db_engine()
+        Base.metadata.create_all(engine)
+        self._migrate_columns(engine)
+
+    @staticmethod
+    def _migrate_columns(engine: Any) -> None:
+        statements = [
+            "ALTER TABLE event_users ADD COLUMN IF NOT EXISTS email VARCHAR(190)",
+            "ALTER TABLE event_users ADD COLUMN IF NOT EXISTS password_hash VARCHAR(255)",
+            "ALTER TABLE event_users ADD COLUMN IF NOT EXISTS password_updated_at VARCHAR(40)",
+            # 邮箱唯一（不区分大小写）：只对非空生效，游客账号可以都没有邮箱
+            "CREATE UNIQUE INDEX IF NOT EXISTS ux_users_email ON event_users (LOWER(email))"
+            " WHERE email IS NOT NULL",
+        ]
+        with engine.begin() as conn:
+            for sql in statements:
+                conn.execute(text(sql))
 
     def bootstrap(self) -> None:
         """线上启动初始化：建表 + 空库灌种子。重复执行安全，绝不清数据。"""
@@ -299,6 +319,57 @@ class SqlStore:
             s.execute(update(UserRow).where(UserRow.uid == uid).values(status=status))
 
     # —— 身份 ——
+
+    # —— 自建账号：邮箱 + 密码 ——
+
+    def user_by_email(self, email: str) -> AccountRecord | None:
+        email = (email or "").strip().lower()
+        if not email:
+            return None
+        with db_session() as s:
+            row = s.execute(
+                select(UserRow).where(func.lower(UserRow.email) == email)
+            ).scalar_one_or_none()
+            if row is None:
+                return None
+            account_id = row.uid
+        return self.account(account_id)
+
+    def password_hash(self, uid: str) -> str | None:
+        with db_session() as s:
+            row = s.get(UserRow, uid)
+            return row.password_hash if row else None
+
+    def credentials(self, uid: str) -> dict[str, Any]:
+        """当前账号的登录凭据状态：有没有邮箱、有没有密码。"""
+        with db_session() as s:
+            row = s.get(UserRow, uid)
+            if row is None:
+                return {"email": None, "hasPassword": False, "passwordUpdatedAt": None}
+            return {
+                "email": row.email,
+                "hasPassword": bool(row.password_hash),
+                "passwordUpdatedAt": row.password_updated_at,
+            }
+
+    def set_credentials(self, uid: str, email: str, password_hash: str) -> None:
+        """设置/修改邮箱密码。邮箱被别人占用时抛 ValueError('EMAIL_TAKEN')。"""
+        email = (email or "").strip().lower()
+        with db_session() as s:
+            taken = s.execute(
+                select(UserRow.uid).where(
+                    func.lower(UserRow.email) == email, UserRow.uid != uid
+                )
+            ).scalar_one_or_none()
+            if taken:
+                raise ValueError("EMAIL_TAKEN")
+            row = s.get(UserRow, uid)
+            if row is None:
+                raise ValueError("NO_USER")
+            row.email = email
+            row.password_hash = password_hash
+            row.password_updated_at = _now()
+            s.flush()
 
     def uid_for_identity(self, provider: str, external_id: str) -> str | None:
         with db_session() as s:

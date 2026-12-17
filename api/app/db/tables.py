@@ -55,6 +55,11 @@ class UserRow(Base):
     initial_granted: Mapped[bool] = mapped_column(Boolean, default=True)
     device_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
     ip_hash: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    # 自建账号：邮箱 + 密码（都用小写归一化）。游客账号这两列是空的，
+    # 后面在「我的」里补邮箱密码就升格成正式账号，uid 不变、余额持仓不动。
+    email: Mapped[str | None] = mapped_column(String(190), nullable=True)
+    password_hash: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    password_updated_at: Mapped[str | None] = mapped_column(String(40), nullable=True)
     risk_flags: Mapped[list] = mapped_column(JSON, default=list)
     created_at: Mapped[str] = mapped_column(String(40))
     last_seen_at: Mapped[str | None] = mapped_column(String(40), nullable=True)

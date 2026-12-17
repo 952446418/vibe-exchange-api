@@ -266,3 +266,20 @@
 .ledger .empty {
   color: var(--dim);
 }
+
+.accountForm {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.accountForm input {
+  flex: 1 1 180px;
+  font: inherit;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, currentColor 22%, transparent);
+  background: transparent;
+  color: inherit;
+}

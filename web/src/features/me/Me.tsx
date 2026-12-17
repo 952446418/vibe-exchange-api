@@ -1,8 +1,9 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, authSession, type MyWork } from "../../api/client";
-import { bindWithTicket, loginWithTicket, requestTicket } from "../../api/linkgen";
+import { readCredentials, saveCredentials, type Credentials } from "../../api/account";
+import { AccountForm } from "../../components/AccountForm";
 import { Amount } from "../../components/Amount";
 import { Status } from "../../components/Status";
 import { Icon } from "../../components/Icon";
@@ -19,8 +20,10 @@ export function MePage() {
   const [enterError, setEnterError] = useState("");
   const [copied, setCopied] = useState("");
   const [shareResult, setShareResult] = useState("");
-  const [linkgen, setLinkgen] = useState<"idle" | "busy">("idle");
-  const [linkgenNote, setLinkgenNote] = useState("");
+  const [creds, setCreds] = useState<Credentials | null>(null);
+  const [emailForm, setEmailForm] = useState({ email: "", password: "" });
+  const [emailBusy, setEmailBusy] = useState(false);
+  const [emailNote, setEmailNote] = useState("");
 
   const wallet = useQuery({
     queryKey: ["wallet"],
@@ -57,6 +60,26 @@ export function MePage() {
     retry: false,
   });
 
+  // 登录账号的凭据状态：决定显示「设置密码」还是「修改密码」
+  useEffect(() => {
+    if (!signedIn) {
+      setCreds(null);
+      return;
+    }
+    let alive = true;
+    const token = localStorage.getItem("vibe-token") ?? "";
+    readCredentials(token)
+      .then((data) => {
+        if (alive) setCreds(data);
+      })
+      .catch(() => {
+        if (alive) setCreds(null);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [signedIn]);
+
   // 开盘前和锁仓后后端都不发钞，这里直接把入口说明白，别让人点出一个 409
   const phase = market.data?.phase;
   const shareOpen = !phase || phase === "voting";
@@ -91,30 +114,22 @@ export function MePage() {
     }
   }
 
-  /**
-   * 主站统一登录：点的时候才去要票。
-   *
-   * 未登录 → /auth/sso（首次自动开号）；已登录 → /auth/bind（把主站身份绑到当前账号，
-   * 同主站的旧号自动合并）。主站没开通票就提示一句，再用活动内一键进入兜底。
-   */
-  async function enterWithLinkgen() {
-    if (linkgen === "busy") return;
-    setLinkgen("busy");
-    setLinkgenNote("");
+  /** 已登录账号补邮箱密码：游客号也能升格成正式账号，uid 和余额都不变。 */
+  async function saveEmailPassword(event: React.FormEvent) {
+    event.preventDefault();
+    if (emailBusy) return;
+    setEmailBusy(true);
+    setEmailNote("");
     try {
-      const ticket = await requestTicket();
       const token = localStorage.getItem("vibe-token") ?? "";
-      const session = token
-        ? await bindWithTicket(ticket, token)
-        : await loginWithTicket(ticket);
-      signIn(session.token, session.nickname, session.userId);
-      for (const key of [["wallet"], ["investorReport"]])
-        void cache.invalidateQueries({ queryKey: key });
-      setLinkgenNote(`已用主站账号进入：${session.nickname}`);
+      const saved = await saveCredentials(token, emailForm.email.trim(), emailForm.password);
+      setCreds(saved);
+      setEmailForm({ email: "", password: "" });
+      setEmailNote("已保存，可以用这个邮箱登录了");
     } catch (e) {
-      setLinkgenNote(e instanceof Error ? e.message : "主站登录失败，可以先用活动内账号进入");
+      setEmailNote(e instanceof Error ? e.message : "保存失败，请稍后重试");
     } finally {
-      setLinkgen("idle");
+      setEmailBusy(false);
     }
   }
 
@@ -143,20 +158,15 @@ export function MePage() {
           <p className={styles.hint}>
             每个账号开局 3 张 × 100 票，同一件作品只能投一次，12 月 28 日锁仓。
           </p>
-          <button className="btn" disabled={entering} onClick={enter}>
-            {entering ? "进入中…" : "一键进入领币"}
-          </button>
-          <button
-            className="btn alt"
-            disabled={linkgen === "busy"}
-            onClick={() => void enterWithLinkgen()}
-          >
-            {linkgen === "busy" ? "正在连主站…" : "用 LinkGen 主站账号进入"}
-          </button>
+          <AccountForm title="登录" hint="用邮箱和密码登录；没账号就点「注册」，同一个邮箱只能注册一次。" />
+          <div className={styles.actions}>
+            <button className="btn alt" disabled={entering} onClick={enter}>
+              {entering ? "进入中…" : "不注册，先用游客身份逛逛"}
+            </button>
+          </div>
           {enterError && <p className={styles.error}>{enterError}</p>}
-          {linkgenNote && <p className={styles.hint}>{linkgenNote}</p>}
           <p className={styles.hint}>
-            两条路等价：主站账号和活动内账号都能拿 3 张百元大钞，票和持仓各自独立结算前会合并。
+            游客身份也能投票，但换设备就找不回来了。想长期保存持仓，进「我的」补一个邮箱密码即可。
           </p>
         </section>
       </div>
@@ -208,22 +218,41 @@ export function MePage() {
             </div>
           </section>
 
-          <section className="panel" aria-label="主站账号">
+          <section className="panel" aria-label="账号设置">
             <div className={styles.heading}>
-              <h2>LinkGen 主站账号</h2>
-              <small>可选，绑定后主站身份下的旧号会自动合并</small>
+              <h2>账号</h2>
+              <small>{creds?.hasPassword ? "已设置邮箱密码" : "还没设置邮箱密码"}</small>
             </div>
-            <p className={styles.hint}>
-              绑的是主站签名的身份票据，不是浏览器里的昵称；合并只迁移持仓和记录，票不会翻倍。
-            </p>
-            <button
-              className="btn alt"
-              disabled={linkgen === "busy"}
-              onClick={() => void enterWithLinkgen()}
-            >
-              {linkgen === "busy" ? "正在连主站…" : "绑定主站账号"}
-            </button>
-            {linkgenNote && <p className={styles.hint}>{linkgenNote}</p>}
+            {creds?.hasPassword ? (
+              <p className={styles.hint}>
+                登录邮箱：<b>{creds.email}</b>　换设备时用它登录，票和持仓都跟着账号走。
+              </p>
+            ) : (
+              <p className={styles.hint}>
+                你现在是游客身份。补一个邮箱和密码，就把这个号变成正式账号，余额和持仓都不变。
+              </p>
+            )}
+            <form onSubmit={saveEmailPassword} className={styles.accountForm}>
+              <input
+                type="email"
+                required
+                placeholder="邮箱"
+                value={emailForm.email}
+                onChange={(e) => setEmailForm({ ...emailForm, email: e.target.value })}
+              />
+              <input
+                type="password"
+                required
+                minLength={8}
+                placeholder={creds?.hasPassword ? "新密码（至少 8 位，含字母和数字）" : "密码（至少 8 位，含字母和数字）"}
+                value={emailForm.password}
+                onChange={(e) => setEmailForm({ ...emailForm, password: e.target.value })}
+              />
+              <button className="btn alt" type="submit" disabled={emailBusy}>
+                {emailBusy ? "保存中…" : creds?.hasPassword ? "修改邮箱密码" : "设置邮箱密码"}
+              </button>
+            </form>
+            {emailNote && <p className={styles.hint}>{emailNote}</p>}
           </section>
 
           <section className={`panel ${styles.share}`} aria-label="分享领票">
