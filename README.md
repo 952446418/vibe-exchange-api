@@ -144,6 +144,10 @@ npm run check
 | 大厅/榜单 60 秒缓存 | `api/app/cache.py` | 只缓存 `/market`、`/rankings` 这类公开数据；任何成功写请求自动失效，缓存里的 `asOf`/`phase` 每次重打，不会给出旧时间 |
 | 发奖名单导出 | `GET /admin/settlement/export` | CSV 带 BOM 可用 Excel 直开；不给 `?totalPool=` 就只出占比（金额列空），给了才按池子折算金额并带合计 |
 
+**改时间窗不用重启**：四个时间点在 env 里给默认值，后台改的值写 `event_settings` 表（键 `window`），
+`phase_at()` 每次读进程内 10 秒缓存，所以大盘、榜单、锁仓判断最多 10 秒一起切过去。
+四个点必须严格递增（开盘 < 锁仓 < 截止 < 放榜），`reset=true` 一键回落到 env 默认。
+
 后台配套三个接口：`GET /admin/snapshots`（历史索引）、`POST /admin/snapshots?day=YYYY-MM-DD`（漏打手动补）、`GET /admin/settlement/export?totalPool=100000`（发奖清单）。三者都记审计（`snapshot.take`、`settlement.export`）。
 
 | 环境变量 | 默认 | 作用 |
@@ -165,6 +169,7 @@ VIBE_CLOCK=2026-12-29T13:00:00+08:00 scripts/drill.sh   # 锁仓期：榜单隐�
 
 后台不复用活动账号：服务器上配 `VIBE_ADMIN_SECRET`，运营在 `/admin` 输一次密钥换 12 小时令牌；
 **没配就彻底关闭**（不留默认口令），登录本身记审计（`admin.login`，操作人记为 anonymous）。
+登录时可填「你的名字」，它跟着令牌走，之后每条审计的操作人都记成 `admin/李梨`——一个运营密钥多人用时也能分清是谁动的手。
 
 | 页签 | 能做什么 | 背后接口 |
 | --- | --- | --- |
@@ -172,9 +177,9 @@ VIBE_CLOCK=2026-12-29T13:00:00+08:00 scripts/drill.sh   # 锁仓期：榜单隐�
 | 可疑投票 | 看命中风控信号的投票，一键剔除（票退榜、钱退回） | `GET /admin/risk`、`POST /admin/investments/{id}/exclude` |
 | 用户与封停 | 全部活动账号（来源/余额/已投票数/风控标记），一键冻结或解冻；只停继续投票、写评语、投稿，已投的票不动 | `GET /admin/users`、`POST /admin/users/{accountId}/status` |
 | 作品停牌 | 在架作品一键停牌，立刻停止注资、退出榜单与结算（票不退）；复核完恢复回榜 | `GET /admin/works?status=`、`POST /admin/works/{workId}/status` |
-| 活动开关 | 读/改交易开关、放榜、今日快讯 | `GET /admin/event`、`PATCH /admin/event` |
+| 活动开关 | 读/改交易开关、放榜、今日快讯；**改四个时间点（开盘/锁仓/截止/放榜），改完 10 秒内生效、不用重启** | `GET /admin/event`、`PATCH /admin/event`、`GET /admin/window`、`PATCH /admin/window` |
 | 结算与快照 | 结算比例预览、按奖金池下载 CSV、补打/查看每日快照 | `GET /admin/settlement`、`GET /admin/settlement/export`、`GET/POST /admin/snapshots` |
-| 审计流水 | 最近 100 条写操作 | `GET /admin/audit` |
+| 审计流水 | 最近 100 条写操作，可一键导出 CSV（含操作人署名） | `GET /admin/audit`、`GET /admin/audit/export` |
 
 演示地址探测做了 SSRF 防护：先解析域名，命中回环/内网/链路本地/保留段直接拒绝，再发 HEAD（被 403/405 才退 GET）。
 它只是审核**辅助**，不会因为打不开就自动驳回——有些站点会拦机房 IP，最终要人看一眼。

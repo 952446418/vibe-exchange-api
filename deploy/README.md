@@ -45,16 +45,19 @@ curl -s http://172.17.0.1:8099/api/v1/events/vibe-2026/market | head -c 200
 ```bash
 cd /srv/english-speaking-assessment
 cp /srv/vibe-exchange/deploy/nginx-extra/vibe-ip.conf nginx-extra/
-# 关键：nginx-extra 不是热挂载，构建时才拷成 conf.d/zz-*.conf，所以先 docker cp 进容器
-docker cp nginx-extra/vibe-ip.conf esa-frontend-1:/etc/nginx/conf.d/zz-vibe-ip.conf
-docker exec esa-frontend-1 nginx -t && docker exec esa-frontend-1 nginx -s reload   # reload 无 downtime
+# 挂载写进 compose.yml（2026-12-17 起已加固）：改完只需重建 frontend，配置跟着容器走
+grep -n "vibe-ip.conf" compose.yml   # 应看到 ../zz-vibe-ip.conf:ro 的 bind mount
+docker compose -f compose.yml up -d frontend
+docker compose -f compose.yml exec -T frontend nginx -t
 curl -sI http://115.190.122.24/vibe/ | head -3
 ```
 
 要点：
 
 - web 容器仍只绑 `172.17.0.1:8099`，**不要**为了 IP 直连把端口开到 `0.0.0.0`——这台机器的 ufw 只放 22/80/443，云安全组也只放这几个，开 8099 是对外不通的。
-- `docker cp` 进去的配置在 esa frontend 重建后会消失；重建完要重新 cp 一次（仓库里已留 `deploy/nginx-extra/vibe-ip.conf` 作为源）。
+- **必须带 `-f compose.yml`**：同目录有 `compose.override.yml`（本地开发用，frontend 端口改成 5173、backend 加 `--reload`），漏了 `-f compose.yml` 会把 80/443 卸掉，整台机器的站点一起挂。
+- 2026-12-17 踩过一次：原来只 `docker cp` 配置文件，esa frontend 被重建后 IP 入口消失，`/vibe/` 掉到 esa 的 301→https。已改成 compose bind mount（`./nginx-extra/vibe-ip.conf:/etc/nginx/conf.d/zz-vibe-ip.conf:ro`），重建不再丢。
+- 以后 DNS 就绪，直接把 `vibe.conf` 换成域名版，IP 那块可以留着当兜底排障入口。
 - 以后 DNS 就绪，直接把 `vibe.conf` 换成域名版，IP 那块可以留着当兜底排障入口。
 
 ## 域名接入（需要改共用 nginx，选窗口操作）
