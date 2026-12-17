@@ -1,6 +1,6 @@
 # 部署（火山 BELP 测试机 115.190.122.24）
 
-单 compose 起全栈：`db(postgres:18)` + `redis` + `prestart`（建表灌种子）+ `api`（uvicorn 2 worker）+ `web`（nginx 静态站 + 同源反代）。只发布到 docker0（`172.17.0.1:4321` / `172.17.0.1:8099`），对外由 esa frontend 容器的 nginx 按域名反代——与这台机器上 belp / earthworm / kitchen 保持同一套接入方式。
+单 compose 起全栈：`db(postgres:18)` + `redis` + `prestart`（建表灌种子）+ `api`（uvicorn 2 worker）+ `web`（nginx 静态站 + 同源反代）。只发布到 docker0（`172.17.0.1:4321` / `172.17.0.1:8099`），对外由 esa frontend 容器的 nginx 按域名反代——与这台机器上 belp / earthworm / kitchen 保持同一套接入方式。当前对外入口是裸 IP **http://115.190.122.24/vibe/**（见「IP 直连」一节），域名版 vhost 已备好、等 DNS 与证书。
 
 ## 目录与端口
 
@@ -35,6 +35,27 @@ curl -s http://172.17.0.1:4321/health
 curl -sI http://172.17.0.1:8099/vibe/ | head -3
 curl -s http://172.17.0.1:8099/api/v1/events/vibe-2026/market | head -c 200
 ```
+
+## IP 直连（当前采用，DNS 未就绪前的验收入口）
+
+域名/证书暂时不推，先用裸 IP 验收：**http://115.190.122.24/vibe/**
+
+做法是给共用 nginx 加一块只认裸 IP Host 的 vhost，其余域名站点不受影响：
+
+```bash
+cd /srv/english-speaking-assessment
+cp /srv/vibe-exchange/deploy/nginx-extra/vibe-ip.conf nginx-extra/
+# 关键：nginx-extra 不是热挂载，构建时才拷成 conf.d/zz-*.conf，所以先 docker cp 进容器
+docker cp nginx-extra/vibe-ip.conf esa-frontend-1:/etc/nginx/conf.d/zz-vibe-ip.conf
+docker exec esa-frontend-1 nginx -t && docker exec esa-frontend-1 nginx -s reload   # reload 无 downtime
+curl -sI http://115.190.122.24/vibe/ | head -3
+```
+
+要点：
+
+- web 容器仍只绑 `172.17.0.1:8099`，**不要**为了 IP 直连把端口开到 `0.0.0.0`——这台机器的 ufw 只放 22/80/443，云安全组也只放这几个，开 8099 是对外不通的。
+- `docker cp` 进去的配置在 esa frontend 重建后会消失；重建完要重新 cp 一次（仓库里已留 `deploy/nginx-extra/vibe-ip.conf` 作为源）。
+- 以后 DNS 就绪，直接把 `vibe.conf` 换成域名版，IP 那块可以留着当兜底排障入口。
 
 ## 域名接入（需要改共用 nginx，选窗口操作）
 
