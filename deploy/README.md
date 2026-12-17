@@ -129,7 +129,32 @@ ssh volc-belp 'cd /srv/vibe-exchange && docker compose exec -T db pg_dump -U vib
 
 # 恢复
 ssh volc-belp 'cd /srv/vibe-exchange && gunzip -c /srv/backups/vibe-XXXX.sql.gz | docker compose exec -T db psql -U vibe vibe'
+
+# 恢复演练（推荐发布前跑一次）：恢复到临时库、逐表比对行数后自动销毁，不动线上库
+ssh volc-belp 'cd /srv/vibe-exchange && bash scripts/restore-drill.sh'
 ```
+
+## 看门狗与压测
+
+```bash
+# 探活（首页 / API / 备份新鲜度 / 磁盘），异常写 /var/log/vibe-watchdog.log
+ssh volc-belp 'cd /srv/vibe-exchange && bash scripts/watchdog.sh'
+# 每 5 分钟跑一次（已装）
+#   /etc/cron.d/vibe-watchdog: */5 * * * * root cd /srv/vibe-exchange && bash scripts/watchdog.sh
+# 想在群里收到告警，就在 .env 里加 VIBE_ALERT_WEBHOOK=<飞书/钉钉机器人地址>
+
+# 写压测：别打线上，起一个指向临时库的实例再打
+#   1) 建库 vibe_loadtest + prestart 灌种子
+#   2) docker run -d --name vibe-lt --network vibe_default --env-file .env \
+#        -e VIBE_STORE=sql -e VIBE_CLOCK=2026-12-22T10:00:00+08:00 -e VIBE_ENV=dev \
+#        -e VIBE_ALLOW_DEV_TOKENS=1 -e VIBE_SNAPSHOT_ENABLED=0 -e VIBE_AUTOFUSE=0 \
+#        -e RATE_LIMIT_BACKEND=memory vibe-api:latest
+#   3) python scripts/loadtest.py --base http://<容器IP>:8000/api/v1/events/vibe-2026
+#   压测会核对余额、流水条数，账不平就是非零退出
+```
+
+2026-12-17 实测（同一台 BELP，2 worker，临时库）：120 用户 ×3 票、并发 40 → 480 写请求全 200，p95 0.87s；240 用户 ×3 票、并发 60 → 960 写请求全 200，p95 3.2s。
+结论：功能与账务在并发下正确，但**写吞吐随并发明显掉档**，瓶颈在投票事务里的多次往返，峰值前要继续优化（见 README「待确认」）。
 
 ## 红线
 

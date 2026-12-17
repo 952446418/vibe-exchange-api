@@ -153,6 +153,8 @@ npm run check
 | 环境变量 | 默认 | 作用 |
 | --- | --- | --- |
 | `VIBE_SNAPSHOT_ENABLED` | `1` | 关掉后不启后台快照任务（单测里关） |
+| `VIBE_AUTOFUSE` | 开 | `0` 关掉「异动自动停牌」，只保留人工复核（误伤热门作品时运营可立刻止血，不用发版） |
+| `VIBE_ADMIN_TTL_HOURS` | `12` | 后台令牌有效期，最短 5 分钟；令牌里签了运营密钥指纹，轮换 `VIBE_ADMIN_SECRET` 立即作废所有旧令牌 |
 | `VIBE_SNAPSHOT_HOUR` / `VIBE_SNAPSHOT_MINUTE` | `12` / `0` | 快照时刻（北京时间） |
 | `VIBE_CACHE_SECONDS` | `60` | 公开数据缓存秒数，置 `0` 关闭 |
 
@@ -192,6 +194,9 @@ VIBE_CLOCK=2026-12-29T13:00:00+08:00 scripts/drill.sh   # 锁仓期：榜单隐�
 | --- | --- |
 | 生产不挂 Swagger | `VIBE_ENV=prod` 时 `/docs` 与 `/openapi.json` 直接 404；临时调试设 `VIBE_DOCS=1` |
 | 每日备份 | 服务器 `/etc/cron.d/vibe-backup` 03:40 跑 `scripts/backup-db.sh`，落 `/srv/backups`，保留 7 天 |
+| 备份真能恢复 | `scripts/restore-drill.sh`：把最新备份恢复到临时库、逐表比对行数后销毁；2026-12-17 演练通过（17 张表、各表行数一致） |
+| 挂了有人知道 | `scripts/watchdog.sh` 每 5 分钟（`/etc/cron.d/vibe-watchdog`）探首页 + API + 备份新鲜度 + 磁盘，异常写 `/var/log/vibe-watchdog.log`；配 `VIBE_ALERT_WEBHOOK` 可推群机器人 |
+| 安全响应头 | nginx 两处片段都发 `X-Content-Type-Options` / `X-Frame-Options` / `Referrer-Policy` / `Permissions-Policy` / CSP（放行 `linkgen.cc` 给主站登录脚本），https 另加 HSTS |
 | 备份可信 | 脚本数 `CREATE TABLE`（现 17 张，门槛 10）而不是看体积——空库压缩后才 5KB，按体积判会把好备份删掉 |
 | 运营账号隔离 | `admin` 不进参与人数、不进未投余额、不进用户列表，否则一份快照的数字就整体偏一格 |
 | 前端在 http 裸 IP 可用 | `crypto.randomUUID()` 只在 https/localhost 存在，早先投票直接报 `is not a function`；已改走 `web/src/api/ids.ts` 的 `getRandomValues` 兜底 |
