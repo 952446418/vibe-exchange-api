@@ -1,0 +1,16 @@
+"""路由注册表。新增模块就在这里挂一行。"""
+
+from fastapi import APIRouter
+
+from app.routers import admin, auth, market, reviews, rewards, uploads, votes, works
+
+all_routers: list[APIRouter] = [
+    auth.router,
+    market.router,
+    works.router,
+    votes.router,
+    reviews.router,
+    rewards.router,
+    admin.router,
+    uploads.router,
+]

@@ -1,0 +1,184 @@
+"""作品：挂牌大厅、投稿、盲盒、详情、编辑、单件战绩。"""
+
+from __future__ import annotations
+
+import random
+import uuid
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, Query
+
+from app.config import event_config
+from app.deps import API_PREFIX, AccountDep, IdempotencyDep, require_event
+from app.domain.clock import iso, now
+from app.domain.rules import assert_demo_url
+from app.errors import conflict, forbidden, invalid, not_found
+from app.models import WorkRecord
+from app.schemas import (
+    CreateWorkResult,
+    EditWorkRequest,
+    EditWorkResult,
+    Envelope,
+    SubmitWorkRequest,
+    Work,
+    WorkPage,
+    WorkReport,
+)
+from app.store import public_work, store
+
+router = APIRouter(prefix=API_PREFIX, tags=["作品"], dependencies=[Depends(require_event)])
+
+
+def _normalize(text: str) -> str:
+    return text.lower().replace(" ", "").replace("-", "").replace("　", "")
+
+
+@router.get("/works", response_model=Envelope[WorkPage], summary="挂牌大厅")
+def list_works(
+    q: Annotated[str, Query(description="按标题或编号搜索")] = "",
+    category: Annotated[str, Query(description="分类过滤")] = "",
+    cursor: Annotated[str, Query(description="分页游标")] = "0",
+    limit: Annotated[int, Query(ge=1, le=50, description="每页数量")] = 12,
+) -> Envelope[WorkPage]:
+    needle = _normalize(q or "")
+    matched = [
+        work
+        for work in store.works.values()
+        if work.status == "listed"
+        and (not category or work.category == category)
+        and (not needle or needle in _normalize(f"{work.title}{work.number}"))
+    ]
+    try:
+        start = max(int(cursor or 0), 0)
+    except ValueError:
+        start = 0
+    page = matched[start : start + limit]
+    end = start + len(page)
+    return Envelope(
+        data=WorkPage(
+            items=[public_work(work) for work in page],
+            total=len(matched),
+            nextCursor=str(end) if end < len(matched) else None,
+        )
+    )
+
+
+@router.post("/works", response_model=Envelope[CreateWorkResult], summary="提交作品（每位创作者最多 3 件）")
+def create_work(
+    payload: SubmitWorkRequest,
+    account: AccountDep,
+    key: IdempotencyDep,
+) -> Envelope[CreateWorkResult]:
+    if key and key in store.idempotency:
+        cached = store.idempotency[key]
+        assert isinstance(cached, CreateWorkResult)
+        return Envelope(data=cached)
+
+    title = payload.title.strip()
+    if len(title) < 2:
+        raise invalid("作品名太短")
+    assert_demo_url(payload.demoUrl)
+
+    mine = sum(1 for work in store.works.values() if work.authorId == account.accountId)
+    if mine >= event_config.max_works_per_creator:
+        raise conflict(
+            f"每位创作者最多挂牌 {event_config.max_works_per_creator} 件", "WORK_LIMIT"
+        )
+
+    record = WorkRecord(
+        workId=str(uuid.uuid4()),
+        number=store.next_number(),
+        title=title,
+        description=payload.description.strip(),
+        category=payload.category or "其他",
+        coverUrl=payload.coverUrl,
+        demoUrl=payload.demoUrl.strip(),
+        videoUrl=payload.videoUrl,
+        tokenPay=payload.tokenPay,
+        author=account.nickname,
+        authorId=account.accountId,
+        avatarUrl=account.avatarUrl,
+        status="pending",
+        createdAt=iso(now()),
+    )
+    store.works[record.workId] = record
+
+    result = CreateWorkResult(workId=record.workId, number=record.number, status=record.status)
+    if key:
+        store.idempotency[key] = result
+    return Envelope(data=result)
+
+
+@router.get("/works/random", response_model=Envelope[Work], summary="盲盒打新")
+def random_work(
+    q: Annotated[str, Query()] = "",
+    category: Annotated[str, Query()] = "",
+    exclude: Annotated[str, Query(description="排除的作品 id")] = "",
+) -> Envelope[Work]:
+    pool = [
+        work
+        for work in store.works.values()
+        if work.status == "listed"
+        and work.workId != exclude
+        and (not category or work.category == category)
+        and (not q or q in work.title)
+    ]
+    if not pool:
+        raise not_found("没有找到符合条件的作品")
+    return Envelope(data=public_work(random.choice(pool)))
+
+
+@router.get("/works/{workId}", response_model=Envelope[Work], summary="作品详情")
+def get_work(workId: str) -> Envelope[Work]:
+    record = store.works.get(workId)
+    if record is None:
+        raise not_found("作品不存在")
+    return Envelope(data=public_work(record))
+
+
+@router.put("/works/{workId}", response_model=Envelope[EditWorkResult], summary="编辑作品（改后重新进审核）")
+def edit_work(workId: str, payload: EditWorkRequest, account: AccountDep) -> Envelope[EditWorkResult]:
+    record = store.works.get(workId)
+    if record is None:
+        raise not_found("作品不存在")
+    if record.authorId != account.accountId:
+        raise forbidden("只能修改自己的作品")
+
+    if payload.title is not None:
+        if len(payload.title.strip()) < 2:
+            raise invalid("作品名太短")
+        record.title = payload.title.strip()
+    if payload.demoUrl is not None:
+        assert_demo_url(payload.demoUrl)
+        record.demoUrl = payload.demoUrl.strip()
+    if payload.description is not None:
+        record.description = payload.description.strip()
+    if payload.category is not None:
+        record.category = payload.category
+    if payload.coverUrl is not None:
+        record.coverUrl = payload.coverUrl
+    if payload.videoUrl is not None:
+        record.videoUrl = payload.videoUrl
+    if payload.tokenPay is not None:
+        record.tokenPay = payload.tokenPay
+
+    # 内容改动后回到待审，防止过审后偷换演示地址
+    record.status = "pending"
+    return Envelope(data=EditWorkResult(workId=record.workId, status=record.status))
+
+
+@router.get("/works/{workId}/report", response_model=Envelope[WorkReport], summary="单件作品的持仓视角（不含票数）")
+def work_report(workId: str, account: AccountDep) -> Envelope[WorkReport]:
+    record = store.works.get(workId)
+    if record is None:
+        raise not_found("作品不存在")
+    rows = [inv for inv in store.investments if inv.workId == workId and inv.status == "valid"]
+    return Envelope(
+        data=WorkReport(
+            workId=record.workId,
+            number=record.number,
+            title=record.title,
+            investors=len({row.accountId for row in rows}),
+            mine=sum(1 for row in rows if row.accountId == account.accountId),
+        )
+    )

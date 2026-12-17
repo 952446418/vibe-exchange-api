@@ -2,439 +2,73 @@
   "openapi": "3.1.0",
   "info": {
     "title": "2026 Vibe 年度小赏 · 活动后端",
-    "version": "0.1.0",
-    "description": "LinkGen 主站负责账号与会话，本服务只做活动能力：挂牌、百元大钞投票、改投、评语、分享发钞、榜单与结算。百元大钞只计票，TokenPay 算力另算，两者不混账。"
+    "description": "LinkGen 主站负责账号与会话，本服务只做活动能力：挂牌、百元大钞投票、改投、评语、分享发钞、榜单与结算。百元大钞只计票，TokenPay 算力另算，两者不混账。",
+    "version": "0.2.0"
   },
-  "servers": [
-    {
-      "url": "http://127.0.0.1:4317"
-    }
-  ],
-  "components": {
-    "securitySchemes": {
-      "bearer": {
-        "type": "http",
-        "scheme": "bearer",
-        "description": "主站登录态换来的活动 token"
-      }
-    },
-    "schemas": {
-      "Error": {
-        "type": "object",
-        "required": [
-          "error"
+  "paths": {
+    "/health": {
+      "get": {
+        "tags": [
+          "运维"
         ],
-        "properties": {
-          "error": {
-            "type": "object",
-            "required": [
-              "code",
-              "message"
-            ],
-            "properties": {
-              "code": {
-                "type": "string",
-                "examples": [
-                  "NEED_LOGIN",
-                  "ALREADY_INVESTED"
-                ]
-              },
-              "message": {
-                "type": "string"
-              }
-            }
-          }
-        }
-      },
-      "Work": {
-        "type": "object",
-        "required": [
-          "workId",
-          "number",
-          "title",
-          "category",
-          "author",
-          "authorId",
-          "status"
-        ],
-        "properties": {
-          "workId": {
-            "type": "string"
-          },
-          "number": {
-            "type": "string",
-            "examples": [
-              "VIBE-001"
-            ]
-          },
-          "title": {
-            "type": "string"
-          },
-          "description": {
-            "type": "string"
-          },
-          "category": {
-            "type": "string"
-          },
-          "coverUrl": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "demoUrl": {
-            "type": "string"
-          },
-          "videoUrl": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "tokenPay": {
-            "type": "boolean"
-          },
-          "author": {
-            "type": "string"
-          },
-          "authorId": {
-            "type": "string"
-          },
-          "avatarUrl": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "status": {
-            "type": "string",
-            "enum": [
-              "pending",
-              "listed",
-              "rejected",
-              "halted"
-            ]
-          },
-          "createdAt": {
-            "type": "string"
-          }
-        }
-      },
-      "WorkPage": {
-        "type": "object",
-        "required": [
-          "items",
-          "total",
-          "nextCursor"
-        ],
-        "properties": {
-          "items": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/Work"
-            }
-          },
-          "total": {
-            "type": "integer"
-          },
-          "nextCursor": {
-            "type": [
-              "string",
-              "null"
-            ]
-          }
-        }
-      },
-      "Market": {
-        "type": "object",
-        "required": [
-          "listed",
-          "headline",
-          "asOf",
-          "categories"
-        ],
-        "properties": {
-          "listed": {
-            "type": "integer"
-          },
-          "headline": {
-            "type": "string"
-          },
-          "asOf": {
-            "type": "string"
-          },
-          "categories": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
-          },
-          "phase": {
-            "type": "string",
-            "enum": [
-              "before_open",
-              "voting",
-              "locked",
-              "closed"
-            ]
-          }
-        }
-      },
-      "FeedItem": {
-        "type": "object",
-        "properties": {
-          "workId": {
-            "type": "string"
-          },
-          "title": {
-            "type": "string"
-          },
-          "number": {
-            "type": "string"
-          },
-          "nickname": {
-            "type": "string"
-          },
-          "avatarUrl": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "createdAt": {
-            "type": "string"
-          }
-        }
-      },
-      "Rankings": {
-        "type": "object",
-        "required": [
-          "asOf",
-          "items"
-        ],
-        "properties": {
-          "asOf": {
-            "type": "string"
-          },
-          "hidden": {
-            "type": "boolean"
-          },
-          "board": {
-            "type": "string"
-          },
-          "items": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "additionalProperties": true
-            }
-          },
-          "investors": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "additionalProperties": true
-            }
-          },
-          "reviews": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "additionalProperties": true
-            }
-          }
-        }
-      },
-      "Wallet": {
-        "type": "object",
-        "required": [
-          "balance",
-          "investedWorks",
-          "reallocationsUsed",
-          "reallocationLimit"
-        ],
-        "properties": {
-          "balance": {
-            "type": "integer"
-          },
-          "investedWorks": {
-            "type": "integer"
-          },
-          "reallocationsUsed": {
-            "type": "integer"
-          },
-          "reallocationLimit": {
-            "type": "integer"
-          },
-          "holdings": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "properties": {
-                "workId": {
-                  "type": "string"
-                },
-                "amount": {
-                  "type": "integer"
+        "summary": "健康检查",
+        "operationId": "health_health_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope_Health_"
                 }
               }
             }
           }
         }
-      },
-      "InvestResult": {
-        "type": "object",
-        "required": [
-          "balance",
-          "investedWorks",
-          "diversified",
-          "reallocationsUsed",
-          "state"
-        ],
-        "properties": {
-          "balance": {
-            "type": "integer"
-          },
-          "investedWorks": {
-            "type": "integer"
-          },
-          "diversified": {
-            "type": "boolean"
-          },
-          "reallocationsUsed": {
-            "type": "integer"
-          },
-          "state": {
-            "type": "string",
-            "enum": [
-              "accepted"
-            ]
-          }
-        }
-      },
-      "Awards": {
-        "type": "object",
-        "required": [
-          "published",
-          "items"
-        ],
-        "properties": {
-          "published": {
-            "type": "boolean"
-          },
-          "items": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "additionalProperties": true
-            }
-          }
-        }
-      },
-      "Session": {
-        "type": "object",
-        "required": [
-          "token",
-          "userId",
-          "nickname",
-          "balance"
-        ],
-        "properties": {
-          "token": {
-            "type": "string"
-          },
-          "userId": {
-            "type": "string"
-          },
-          "nickname": {
-            "type": "string"
-          },
-          "balance": {
-            "type": "integer"
-          }
-        }
-      },
-      "Settlement": {
-        "type": "object",
-        "properties": {
-          "ranked": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "additionalProperties": true
-            }
-          },
-          "creators": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "additionalProperties": true
-            }
-          },
-          "investors": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "additionalProperties": true
-            }
-          },
-          "creatorTotal": {
-            "type": "number"
-          },
-          "investorTotal": {
-            "type": "number"
-          }
-        }
       }
-    }
-  },
-  "paths": {
+    },
     "/api/v1/events/{eventId}/auth/session": {
       "post": {
         "tags": [
           "会话"
         ],
         "summary": "用主站登录态换活动会话",
+        "operationId": "auth_session_api_v1_events__eventId__auth_session_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "parameters": [
           {
             "name": "eventId",
             "in": "path",
             "required": true,
             "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "security": [
-          {
-            "bearer": []
+              "type": "string",
+              "description": "活动 id，vibe-2026",
+              "title": "Eventid"
+            },
+            "description": "活动 id，vibe-2026"
           }
         ],
         "responses": {
           "200": {
-            "description": "成功",
+            "description": "Successful Response",
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "required": [
-                    "data"
-                  ],
-                  "properties": {
-                    "data": {
-                      "$ref": "#/components/schemas/Session"
-                    }
-                  }
+                  "$ref": "#/components/schemas/Envelope_Session_"
                 }
               }
             }
           },
-          "default": {
-            "description": "失败",
+          "422": {
+            "description": "Validation Error",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Error"
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             }
@@ -448,41 +82,37 @@
           "行情"
         ],
         "summary": "大盘",
+        "operationId": "get_market_api_v1_events__eventId__market_get",
         "parameters": [
           {
             "name": "eventId",
             "in": "path",
             "required": true,
             "schema": {
-              "type": "string"
-            }
+              "type": "string",
+              "description": "活动 id，vibe-2026",
+              "title": "Eventid"
+            },
+            "description": "活动 id，vibe-2026"
           }
         ],
         "responses": {
           "200": {
-            "description": "成功",
+            "description": "Successful Response",
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "required": [
-                    "data"
-                  ],
-                  "properties": {
-                    "data": {
-                      "$ref": "#/components/schemas/Market"
-                    }
-                  }
+                  "$ref": "#/components/schemas/Envelope_Market_"
                 }
               }
             }
           },
-          "default": {
-            "description": "失败",
+          "422": {
+            "description": "Validation Error",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Error"
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             }
@@ -496,49 +126,37 @@
           "行情"
         ],
         "summary": "近期注资 · 最新 50 条",
+        "operationId": "get_feed_api_v1_events__eventId__feed_get",
         "parameters": [
           {
             "name": "eventId",
             "in": "path",
             "required": true,
             "schema": {
-              "type": "string"
-            }
+              "type": "string",
+              "description": "活动 id，vibe-2026",
+              "title": "Eventid"
+            },
+            "description": "活动 id，vibe-2026"
           }
         ],
         "responses": {
           "200": {
-            "description": "成功",
+            "description": "Successful Response",
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "required": [
-                    "data"
-                  ],
-                  "properties": {
-                    "data": {
-                      "type": "object",
-                      "properties": {
-                        "items": {
-                          "type": "array",
-                          "items": {
-                            "$ref": "#/components/schemas/FeedItem"
-                          }
-                        }
-                      }
-                    }
-                  }
+                  "$ref": "#/components/schemas/Envelope_Feed_"
                 }
               }
             }
           },
-          "default": {
-            "description": "失败",
+          "422": {
+            "description": "Validation Error",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Error"
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             }
@@ -552,54 +170,49 @@
           "行情"
         ],
         "summary": "榜单（12/28–12/30 隐藏排名）",
+        "operationId": "get_rankings_api_v1_events__eventId__rankings_get",
         "parameters": [
           {
             "name": "eventId",
             "in": "path",
             "required": true,
             "schema": {
-              "type": "string"
-            }
+              "type": "string",
+              "description": "活动 id，vibe-2026",
+              "title": "Eventid"
+            },
+            "description": "活动 id，vibe-2026"
           },
           {
             "name": "board",
             "in": "query",
+            "required": false,
             "schema": {
               "type": "string",
-              "enum": [
-                "main",
-                "investors",
-                "reviews",
-                "fun"
-              ]
-            }
+              "description": "榜单类型：main / investors / reviews / fun",
+              "default": "main",
+              "title": "Board"
+            },
+            "description": "榜单类型：main / investors / reviews / fun"
           }
         ],
         "responses": {
           "200": {
-            "description": "成功",
+            "description": "Successful Response",
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "required": [
-                    "data"
-                  ],
-                  "properties": {
-                    "data": {
-                      "$ref": "#/components/schemas/Rankings"
-                    }
-                  }
+                  "$ref": "#/components/schemas/Envelope_Rankings_"
                 }
               }
             }
           },
-          "default": {
-            "description": "失败",
+          "422": {
+            "description": "Validation Error",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Error"
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             }
@@ -613,70 +226,87 @@
           "作品"
         ],
         "summary": "挂牌大厅",
+        "operationId": "list_works_api_v1_events__eventId__works_get",
         "parameters": [
           {
             "name": "eventId",
             "in": "path",
             "required": true,
             "schema": {
-              "type": "string"
-            }
+              "type": "string",
+              "description": "活动 id，vibe-2026",
+              "title": "Eventid"
+            },
+            "description": "活动 id，vibe-2026"
           },
           {
             "name": "q",
             "in": "query",
+            "required": false,
             "schema": {
-              "type": "string"
-            }
+              "type": "string",
+              "description": "按标题或编号搜索",
+              "default": "",
+              "title": "Q"
+            },
+            "description": "按标题或编号搜索"
           },
           {
             "name": "category",
             "in": "query",
+            "required": false,
             "schema": {
-              "type": "string"
-            }
+              "type": "string",
+              "description": "分类过滤",
+              "default": "",
+              "title": "Category"
+            },
+            "description": "分类过滤"
           },
           {
             "name": "cursor",
             "in": "query",
+            "required": false,
             "schema": {
-              "type": "string"
-            }
+              "type": "string",
+              "description": "分页游标",
+              "default": "0",
+              "title": "Cursor"
+            },
+            "description": "分页游标"
           },
           {
             "name": "limit",
             "in": "query",
+            "required": false,
             "schema": {
               "type": "integer",
-              "maximum": 50
-            }
+              "maximum": 50,
+              "minimum": 1,
+              "description": "每页数量",
+              "default": 12,
+              "title": "Limit"
+            },
+            "description": "每页数量"
           }
         ],
         "responses": {
           "200": {
-            "description": "成功",
+            "description": "Successful Response",
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "required": [
-                    "data"
-                  ],
-                  "properties": {
-                    "data": {
-                      "$ref": "#/components/schemas/WorkPage"
-                    }
-                  }
+                  "$ref": "#/components/schemas/Envelope_WorkPage_"
                 }
               }
             }
           },
-          "default": {
-            "description": "失败",
+          "422": {
+            "description": "Validation Error",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Error"
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             }
@@ -688,19 +318,39 @@
           "作品"
         ],
         "summary": "提交作品（每位创作者最多 3 件）",
+        "operationId": "create_work_api_v1_events__eventId__works_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "parameters": [
           {
             "name": "eventId",
             "in": "path",
             "required": true,
             "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "security": [
+              "type": "string",
+              "description": "活动 id，vibe-2026",
+              "title": "Eventid"
+            },
+            "description": "活动 id，vibe-2026"
+          },
           {
-            "bearer": []
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Idempotency-Key"
+            }
           }
         ],
         "requestBody": {
@@ -708,77 +358,28 @@
           "content": {
             "application/json": {
               "schema": {
-                "type": "object",
-                "required": [
-                  "title",
-                  "demoUrl"
-                ],
-                "properties": {
-                  "title": {
-                    "type": "string"
-                  },
-                  "description": {
-                    "type": "string"
-                  },
-                  "category": {
-                    "type": "string"
-                  },
-                  "coverUrl": {
-                    "type": "string"
-                  },
-                  "demoUrl": {
-                    "type": "string"
-                  },
-                  "videoUrl": {
-                    "type": [
-                      "string",
-                      "null"
-                    ]
-                  },
-                  "tokenPay": {
-                    "type": "boolean"
-                  }
-                }
+                "$ref": "#/components/schemas/SubmitWorkRequest"
               }
             }
           }
         },
         "responses": {
           "200": {
-            "description": "成功",
+            "description": "Successful Response",
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "required": [
-                    "data"
-                  ],
-                  "properties": {
-                    "data": {
-                      "type": "object",
-                      "properties": {
-                        "workId": {
-                          "type": "string"
-                        },
-                        "number": {
-                          "type": "string"
-                        },
-                        "status": {
-                          "type": "string"
-                        }
-                      }
-                    }
-                  }
+                  "$ref": "#/components/schemas/Envelope_CreateWorkResult_"
                 }
               }
             }
           },
-          "default": {
-            "description": "失败",
+          "422": {
+            "description": "Validation Error",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Error"
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             }
@@ -792,62 +393,69 @@
           "作品"
         ],
         "summary": "盲盒打新",
+        "operationId": "random_work_api_v1_events__eventId__works_random_get",
         "parameters": [
           {
             "name": "eventId",
             "in": "path",
             "required": true,
             "schema": {
-              "type": "string"
-            }
+              "type": "string",
+              "description": "活动 id，vibe-2026",
+              "title": "Eventid"
+            },
+            "description": "活动 id，vibe-2026"
           },
           {
             "name": "q",
             "in": "query",
+            "required": false,
             "schema": {
-              "type": "string"
+              "type": "string",
+              "default": "",
+              "title": "Q"
             }
           },
           {
             "name": "category",
             "in": "query",
+            "required": false,
             "schema": {
-              "type": "string"
+              "type": "string",
+              "default": "",
+              "title": "Category"
             }
           },
           {
             "name": "exclude",
             "in": "query",
+            "required": false,
             "schema": {
-              "type": "string"
-            }
+              "type": "string",
+              "description": "排除的作品 id",
+              "default": "",
+              "title": "Exclude"
+            },
+            "description": "排除的作品 id"
           }
         ],
         "responses": {
           "200": {
-            "description": "成功",
+            "description": "Successful Response",
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "required": [
-                    "data"
-                  ],
-                  "properties": {
-                    "data": {
-                      "$ref": "#/components/schemas/Work"
-                    }
-                  }
+                  "$ref": "#/components/schemas/Envelope_Work_"
                 }
               }
             }
           },
-          "default": {
-            "description": "失败",
+          "422": {
+            "description": "Validation Error",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Error"
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             }
@@ -861,49 +469,46 @@
           "作品"
         ],
         "summary": "作品详情",
+        "operationId": "get_work_api_v1_events__eventId__works__workId__get",
         "parameters": [
-          {
-            "name": "eventId",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
           {
             "name": "workId",
             "in": "path",
             "required": true,
             "schema": {
-              "type": "string"
+              "type": "string",
+              "title": "Workid"
             }
+          },
+          {
+            "name": "eventId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": "活动 id，vibe-2026",
+              "title": "Eventid"
+            },
+            "description": "活动 id，vibe-2026"
           }
         ],
         "responses": {
           "200": {
-            "description": "成功",
+            "description": "Successful Response",
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "required": [
-                    "data"
-                  ],
-                  "properties": {
-                    "data": {
-                      "$ref": "#/components/schemas/Work"
-                    }
-                  }
+                  "$ref": "#/components/schemas/Envelope_Work_"
                 }
               }
             }
           },
-          "default": {
-            "description": "失败",
+          "422": {
+            "description": "Validation Error",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Error"
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             }
@@ -915,72 +520,119 @@
           "作品"
         ],
         "summary": "编辑作品（改后重新进审核）",
-        "parameters": [
+        "operationId": "edit_work_api_v1_events__eventId__works__workId__put",
+        "security": [
           {
-            "name": "eventId",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
           {
             "name": "workId",
             "in": "path",
             "required": true,
             "schema": {
-              "type": "string"
+              "type": "string",
+              "title": "Workid"
             }
-          }
-        ],
-        "security": [
+          },
           {
-            "bearer": []
+            "name": "eventId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": "活动 id，vibe-2026",
+              "title": "Eventid"
+            },
+            "description": "活动 id，vibe-2026"
           }
         ],
         "requestBody": {
-          "required": false,
+          "required": true,
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/Work"
+                "$ref": "#/components/schemas/EditWorkRequest"
               }
             }
           }
         },
         "responses": {
           "200": {
-            "description": "成功",
+            "description": "Successful Response",
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "required": [
-                    "data"
-                  ],
-                  "properties": {
-                    "data": {
-                      "type": "object",
-                      "properties": {
-                        "workId": {
-                          "type": "string"
-                        },
-                        "status": {
-                          "type": "string"
-                        }
-                      }
-                    }
-                  }
+                  "$ref": "#/components/schemas/Envelope_EditWorkResult_"
                 }
               }
             }
           },
-          "default": {
-            "description": "失败",
+          "422": {
+            "description": "Validation Error",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Error"
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/events/{eventId}/works/{workId}/report": {
+      "get": {
+        "tags": [
+          "作品"
+        ],
+        "summary": "单件作品的持仓视角（不含票数）",
+        "operationId": "work_report_api_v1_events__eventId__works__workId__report_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "workId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Workid"
+            }
+          },
+          {
+            "name": "eventId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": "活动 id，vibe-2026",
+              "title": "Eventid"
+            },
+            "description": "活动 id，vibe-2026"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope_WorkReport_"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             }
@@ -994,27 +646,48 @@
           "投票"
         ],
         "summary": "注资（1 张 = 100 票，须 ≥8 字评语）",
-        "parameters": [
+        "operationId": "invest_api_v1_events__eventId__works__workId__investments_post",
+        "security": [
           {
-            "name": "eventId",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
           {
             "name": "workId",
             "in": "path",
             "required": true,
             "schema": {
-              "type": "string"
+              "type": "string",
+              "title": "Workid"
             }
-          }
-        ],
-        "security": [
+          },
           {
-            "bearer": []
+            "name": "eventId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": "活动 id，vibe-2026",
+              "title": "Eventid"
+            },
+            "description": "活动 id，vibe-2026"
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Idempotency-Key"
+            }
           }
         ],
         "requestBody": {
@@ -1022,51 +695,28 @@
           "content": {
             "application/json": {
               "schema": {
-                "type": "object",
-                "required": [
-                  "amount",
-                  "comment"
-                ],
-                "properties": {
-                  "amount": {
-                    "type": "integer",
-                    "multipleOf": 100,
-                    "minimum": 100
-                  },
-                  "comment": {
-                    "type": "string",
-                    "minLength": 8
-                  }
-                }
+                "$ref": "#/components/schemas/InvestRequest"
               }
             }
           }
         },
         "responses": {
           "200": {
-            "description": "成功",
+            "description": "Successful Response",
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "required": [
-                    "data"
-                  ],
-                  "properties": {
-                    "data": {
-                      "$ref": "#/components/schemas/InvestResult"
-                    }
-                  }
+                  "$ref": "#/components/schemas/Envelope_InvestResult_"
                 }
               }
             }
           },
-          "default": {
-            "description": "失败",
+          "422": {
+            "description": "Validation Error",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Error"
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             }
@@ -1080,46 +730,42 @@
           "投票"
         ],
         "summary": "活动钱包",
+        "operationId": "wallet_api_v1_events__eventId__wallet_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "parameters": [
           {
             "name": "eventId",
             "in": "path",
             "required": true,
             "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "security": [
-          {
-            "bearer": []
+              "type": "string",
+              "description": "活动 id，vibe-2026",
+              "title": "Eventid"
+            },
+            "description": "活动 id，vibe-2026"
           }
         ],
         "responses": {
           "200": {
-            "description": "成功",
+            "description": "Successful Response",
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "required": [
-                    "data"
-                  ],
-                  "properties": {
-                    "data": {
-                      "$ref": "#/components/schemas/Wallet"
-                    }
-                  }
+                  "$ref": "#/components/schemas/Envelope_Wallet_"
                 }
               }
             }
           },
-          "default": {
-            "description": "失败",
+          "422": {
+            "description": "Validation Error",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Error"
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             }
@@ -1133,19 +779,39 @@
           "投票"
         ],
         "summary": "改投（上限 3 次，12/28 锁仓）",
+        "operationId": "reallocate_api_v1_events__eventId__portfolio_reallocate_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "parameters": [
           {
             "name": "eventId",
             "in": "path",
             "required": true,
             "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "security": [
+              "type": "string",
+              "description": "活动 id，vibe-2026",
+              "title": "Eventid"
+            },
+            "description": "活动 id，vibe-2026"
+          },
           {
-            "bearer": []
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Idempotency-Key"
+            }
           }
         ],
         "requestBody": {
@@ -1153,57 +819,28 @@
           "content": {
             "application/json": {
               "schema": {
-                "type": "object",
-                "required": [
-                  "fromWorkId",
-                  "amount"
-                ],
-                "properties": {
-                  "fromWorkId": {
-                    "type": "string"
-                  },
-                  "toWorkId": {
-                    "type": [
-                      "string",
-                      "null"
-                    ],
-                    "description": "传 null 表示退回余额"
-                  },
-                  "amount": {
-                    "type": "integer",
-                    "multipleOf": 100,
-                    "minimum": 100
-                  }
-                }
+                "$ref": "#/components/schemas/ReallocateRequest"
               }
             }
           }
         },
         "responses": {
           "200": {
-            "description": "成功",
+            "description": "Successful Response",
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "required": [
-                    "data"
-                  ],
-                  "properties": {
-                    "data": {
-                      "$ref": "#/components/schemas/Wallet"
-                    }
-                  }
+                  "$ref": "#/components/schemas/Envelope_Wallet_"
                 }
               }
             }
           },
-          "default": {
-            "description": "失败",
+          "422": {
+            "description": "Validation Error",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Error"
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             }
@@ -1217,27 +854,32 @@
           "评语"
         ],
         "summary": "只评不投",
-        "parameters": [
+        "operationId": "create_review_api_v1_events__eventId__works__workId__reviews_post",
+        "security": [
           {
-            "name": "eventId",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
           {
             "name": "workId",
             "in": "path",
             "required": true,
             "schema": {
-              "type": "string"
+              "type": "string",
+              "title": "Workid"
             }
-          }
-        ],
-        "security": [
+          },
           {
-            "bearer": []
+            "name": "eventId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": "活动 id，vibe-2026",
+              "title": "Eventid"
+            },
+            "description": "活动 id，vibe-2026"
           }
         ],
         "requestBody": {
@@ -1245,53 +887,28 @@
           "content": {
             "application/json": {
               "schema": {
-                "type": "object",
-                "required": [
-                  "comment"
-                ],
-                "properties": {
-                  "comment": {
-                    "type": "string",
-                    "minLength": 8
-                  }
-                }
+                "$ref": "#/components/schemas/CommentRequest"
               }
             }
           }
         },
         "responses": {
           "200": {
-            "description": "成功",
+            "description": "Successful Response",
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "required": [
-                    "data"
-                  ],
-                  "properties": {
-                    "data": {
-                      "type": "object",
-                      "properties": {
-                        "reviewId": {
-                          "type": "string"
-                        },
-                        "status": {
-                          "type": "string"
-                        }
-                      }
-                    }
-                  }
+                  "$ref": "#/components/schemas/Envelope_ReviewCreated_"
                 }
               }
             }
           },
-          "default": {
-            "description": "失败",
+          "422": {
+            "description": "Validation Error",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Error"
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             }
@@ -1305,61 +922,43 @@
           "发钞"
         ],
         "summary": "领取今日分享奖励（每日最多 +3 张）",
-        "description": "新增接口：前端契约原先缺少发钞入口。需校验官网 share_events 里的有效点击后发放。",
+        "description": "原契约缺发钞入口，这是本仓库补的接口。\n\n上线前要接官网 share_events：校验「好友有效点击」再发，并把 share_event_id 落库去重。\n现在只按「每人每自然日 3 次」封顶，防自己刷。",
+        "operationId": "claim_share_api_v1_events__eventId__share_claims_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "parameters": [
           {
             "name": "eventId",
             "in": "path",
             "required": true,
             "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "security": [
-          {
-            "bearer": []
+              "type": "string",
+              "description": "活动 id，vibe-2026",
+              "title": "Eventid"
+            },
+            "description": "活动 id，vibe-2026"
           }
         ],
         "responses": {
           "200": {
-            "description": "成功",
+            "description": "Successful Response",
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "required": [
-                    "data"
-                  ],
-                  "properties": {
-                    "data": {
-                      "type": "object",
-                      "properties": {
-                        "granted": {
-                          "type": "integer"
-                        },
-                        "todayGranted": {
-                          "type": "integer"
-                        },
-                        "dailyLimit": {
-                          "type": "integer"
-                        },
-                        "balance": {
-                          "type": "integer"
-                        }
-                      }
-                    }
-                  }
+                  "$ref": "#/components/schemas/Envelope_ShareClaimResult_"
                 }
               }
             }
           },
-          "default": {
-            "description": "失败",
+          "422": {
+            "description": "Validation Error",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Error"
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             }
@@ -1370,44 +969,40 @@
     "/api/v1/events/{eventId}/awards": {
       "get": {
         "tags": [
-          "收盘"
+          "发钞"
         ],
         "summary": "收盘公示（published 才展示）",
+        "operationId": "get_awards_api_v1_events__eventId__awards_get",
         "parameters": [
           {
             "name": "eventId",
             "in": "path",
             "required": true,
             "schema": {
-              "type": "string"
-            }
+              "type": "string",
+              "description": "活动 id，vibe-2026",
+              "title": "Eventid"
+            },
+            "description": "活动 id，vibe-2026"
           }
         ],
         "responses": {
           "200": {
-            "description": "成功",
+            "description": "Successful Response",
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "required": [
-                    "data"
-                  ],
-                  "properties": {
-                    "data": {
-                      "$ref": "#/components/schemas/Awards"
-                    }
-                  }
+                  "$ref": "#/components/schemas/Envelope_Awards_"
                 }
               }
             }
           },
-          "default": {
-            "description": "失败",
+          "422": {
+            "description": "Validation Error",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Error"
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             }
@@ -1418,122 +1013,45 @@
     "/api/v1/events/{eventId}/investor-report": {
       "get": {
         "tags": [
-          "收盘"
+          "发钞"
         ],
         "summary": "投资人的邀请码与战绩",
+        "operationId": "investor_report_api_v1_events__eventId__investor_report_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "parameters": [
           {
             "name": "eventId",
             "in": "path",
             "required": true,
             "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "security": [
-          {
-            "bearer": []
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "成功",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "required": [
-                    "data"
-                  ],
-                  "properties": {
-                    "data": {
-                      "type": "object",
-                      "properties": {
-                        "investedWorks": {
-                          "type": "integer"
-                        },
-                        "inviteCode": {
-                          "type": "string"
-                        },
-                        "link": {
-                          "type": "string"
-                        }
-                      }
-                    }
-                  }
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "失败",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/events/{eventId}/works/{workId}/report": {
-      "get": {
-        "tags": [
-          "收盘"
-        ],
-        "summary": "单件作品的持仓视角（不含票数）",
-        "parameters": [
-          {
-            "name": "eventId",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "workId",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "security": [
-          {
-            "bearer": []
+              "type": "string",
+              "description": "活动 id，vibe-2026",
+              "title": "Eventid"
+            },
+            "description": "活动 id，vibe-2026"
           }
         ],
         "responses": {
           "200": {
-            "description": "成功",
+            "description": "Successful Response",
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "required": [
-                    "data"
-                  ],
-                  "properties": {
-                    "data": {
-                      "type": "object",
-                      "additionalProperties": true
-                    }
-                  }
+                  "$ref": "#/components/schemas/Envelope_InvestorReport_"
                 }
               }
             }
           },
-          "default": {
-            "description": "失败",
+          "422": {
+            "description": "Validation Error",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Error"
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             }
@@ -1546,48 +1064,43 @@
         "tags": [
           "后台"
         ],
-        "summary": "审核队列：挂牌 + 评语 + 熔断复核",
+        "summary": "审核队列：挂牌 + 评语",
+        "operationId": "review_queue_api_v1_events__eventId__admin_reviews_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "parameters": [
           {
             "name": "eventId",
             "in": "path",
             "required": true,
             "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "security": [
-          {
-            "bearer": []
+              "type": "string",
+              "description": "活动 id，vibe-2026",
+              "title": "Eventid"
+            },
+            "description": "活动 id，vibe-2026"
           }
         ],
         "responses": {
           "200": {
-            "description": "成功",
+            "description": "Successful Response",
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "required": [
-                    "data"
-                  ],
-                  "properties": {
-                    "data": {
-                      "type": "object",
-                      "additionalProperties": true
-                    }
-                  }
+                  "$ref": "#/components/schemas/Envelope_AdminReviewQueue_"
                 }
               }
             }
           },
-          "default": {
-            "description": "失败",
+          "422": {
+            "description": "Validation Error",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Error"
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             }
@@ -1601,27 +1114,32 @@
           "后台"
         ],
         "summary": "作品过审 / 驳回",
-        "parameters": [
+        "operationId": "decide_work_api_v1_events__eventId__admin_works__workId__review_post",
+        "security": [
           {
-            "name": "eventId",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
           {
             "name": "workId",
             "in": "path",
             "required": true,
             "schema": {
-              "type": "string"
+              "type": "string",
+              "title": "Workid"
             }
-          }
-        ],
-        "security": [
+          },
           {
-            "bearer": []
+            "name": "eventId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": "活动 id，vibe-2026",
+              "title": "Eventid"
+            },
+            "description": "活动 id，vibe-2026"
           }
         ],
         "requestBody": {
@@ -1629,48 +1147,28 @@
           "content": {
             "application/json": {
               "schema": {
-                "type": "object",
-                "required": [
-                  "approve"
-                ],
-                "properties": {
-                  "approve": {
-                    "type": "boolean"
-                  },
-                  "reason": {
-                    "type": "string"
-                  }
-                }
+                "$ref": "#/components/schemas/WorkDecisionRequest"
               }
             }
           }
         },
         "responses": {
           "200": {
-            "description": "成功",
+            "description": "Successful Response",
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "required": [
-                    "data"
-                  ],
-                  "properties": {
-                    "data": {
-                      "type": "object",
-                      "additionalProperties": true
-                    }
-                  }
+                  "$ref": "#/components/schemas/Envelope_WorkDecisionResult_"
                 }
               }
             }
           },
-          "default": {
-            "description": "失败",
+          "422": {
+            "description": "Validation Error",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Error"
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             }
@@ -1684,27 +1182,32 @@
           "后台"
         ],
         "summary": "评语隐藏 / 恢复",
-        "parameters": [
+        "operationId": "moderate_review_api_v1_events__eventId__admin_reviews__reviewId__post",
+        "security": [
           {
-            "name": "eventId",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
           {
             "name": "reviewId",
             "in": "path",
             "required": true,
             "schema": {
-              "type": "string"
+              "type": "string",
+              "title": "Reviewid"
             }
-          }
-        ],
-        "security": [
+          },
           {
-            "bearer": []
+            "name": "eventId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": "活动 id，vibe-2026",
+              "title": "Eventid"
+            },
+            "description": "活动 id，vibe-2026"
           }
         ],
         "requestBody": {
@@ -1712,46 +1215,28 @@
           "content": {
             "application/json": {
               "schema": {
-                "type": "object",
-                "properties": {
-                  "action": {
-                    "type": "string",
-                    "enum": [
-                      "hide",
-                      "restore"
-                    ]
-                  }
-                }
+                "$ref": "#/components/schemas/ModerationRequest"
               }
             }
           }
         },
         "responses": {
           "200": {
-            "description": "成功",
+            "description": "Successful Response",
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "required": [
-                    "data"
-                  ],
-                  "properties": {
-                    "data": {
-                      "type": "object",
-                      "additionalProperties": true
-                    }
-                  }
+                  "$ref": "#/components/schemas/Envelope_ModerationResult_"
                 }
               }
             }
           },
-          "default": {
-            "description": "失败",
+          "422": {
+            "description": "Validation Error",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Error"
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             }
@@ -1764,20 +1249,24 @@
         "tags": [
           "后台"
         ],
-        "summary": "活动配置（开关盘 / 榜单 / 播报文案）",
+        "summary": "活动配置（开关盘 / 放榜 / 播报文案）",
+        "operationId": "patch_event_api_v1_events__eventId__admin_event_patch",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "parameters": [
           {
             "name": "eventId",
             "in": "path",
             "required": true,
             "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "security": [
-          {
-            "bearer": []
+              "type": "string",
+              "description": "活动 id，vibe-2026",
+              "title": "Eventid"
+            },
+            "description": "活动 id，vibe-2026"
           }
         ],
         "requestBody": {
@@ -1785,51 +1274,28 @@
           "content": {
             "application/json": {
               "schema": {
-                "type": "object",
-                "properties": {
-                  "tradingEnabled": {
-                    "type": "boolean"
-                  },
-                  "awardsPublished": {
-                    "type": "boolean"
-                  },
-                  "headline": {
-                    "type": "string"
-                  },
-                  "pickOfTheDay": {
-                    "type": "string"
-                  }
-                }
+                "$ref": "#/components/schemas/EventPatchRequest"
               }
             }
           }
         },
         "responses": {
           "200": {
-            "description": "成功",
+            "description": "Successful Response",
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "required": [
-                    "data"
-                  ],
-                  "properties": {
-                    "data": {
-                      "type": "object",
-                      "additionalProperties": true
-                    }
-                  }
+                  "$ref": "#/components/schemas/Envelope_EventConfigOut_"
                 }
               }
             }
           },
-          "default": {
-            "description": "失败",
+          "422": {
+            "description": "Validation Error",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Error"
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             }
@@ -1843,51 +1309,1867 @@
           "后台"
         ],
         "summary": "结算预览（只出比例，不出金额）",
+        "operationId": "preview_settlement_api_v1_events__eventId__admin_settlement_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "parameters": [
           {
             "name": "eventId",
             "in": "path",
             "required": true,
             "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "security": [
-          {
-            "bearer": []
+              "type": "string",
+              "description": "活动 id，vibe-2026",
+              "title": "Eventid"
+            },
+            "description": "活动 id，vibe-2026"
           }
         ],
         "responses": {
           "200": {
-            "description": "成功",
+            "description": "Successful Response",
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "required": [
-                    "data"
-                  ],
-                  "properties": {
-                    "data": {
-                      "$ref": "#/components/schemas/Settlement"
-                    }
-                  }
+                  "$ref": "#/components/schemas/Envelope_Settlement_"
                 }
               }
             }
           },
-          "default": {
-            "description": "失败",
+          "422": {
+            "description": "Validation Error",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Error"
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             }
           }
         }
+      }
+    },
+    "/api/v1/events/{eventId}/uploads": {
+      "post": {
+        "tags": [
+          "上传"
+        ],
+        "summary": "上传封面或演示视频（base64）",
+        "operationId": "upload_asset_api_v1_events__eventId__uploads_post",
+        "parameters": [
+          {
+            "name": "eventId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": "活动 id，vibe-2026",
+              "title": "Eventid"
+            },
+            "description": "活动 id，vibe-2026"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UploadRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope_UploadResult_"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "AdminReviewQueue": {
+        "properties": {
+          "works": {
+            "items": {
+              "$ref": "#/components/schemas/WorkAdmin"
+            },
+            "type": "array",
+            "title": "Works"
+          },
+          "reviews": {
+            "items": {
+              "$ref": "#/components/schemas/ReviewRow"
+            },
+            "type": "array",
+            "title": "Reviews"
+          }
+        },
+        "type": "object",
+        "title": "AdminReviewQueue"
+      },
+      "Awards": {
+        "properties": {
+          "published": {
+            "type": "boolean",
+            "title": "Published"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/CreatorAward"
+            },
+            "type": "array",
+            "title": "Items"
+          }
+        },
+        "type": "object",
+        "required": [
+          "published"
+        ],
+        "title": "Awards"
+      },
+      "CommentRequest": {
+        "properties": {
+          "comment": {
+            "type": "string",
+            "title": "Comment",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "title": "CommentRequest"
+      },
+      "CreateWorkResult": {
+        "properties": {
+          "workId": {
+            "type": "string",
+            "title": "Workid"
+          },
+          "number": {
+            "type": "string",
+            "title": "Number"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "listed",
+              "rejected",
+              "halted"
+            ],
+            "title": "Status"
+          }
+        },
+        "type": "object",
+        "required": [
+          "workId",
+          "number",
+          "status"
+        ],
+        "title": "CreateWorkResult"
+      },
+      "CreatorAward": {
+        "properties": {
+          "workId": {
+            "type": "string",
+            "title": "Workid"
+          },
+          "rank": {
+            "type": "integer",
+            "title": "Rank"
+          },
+          "votes": {
+            "type": "integer",
+            "title": "Votes"
+          },
+          "share": {
+            "type": "number",
+            "title": "Share"
+          }
+        },
+        "type": "object",
+        "required": [
+          "workId",
+          "rank",
+          "votes",
+          "share"
+        ],
+        "title": "CreatorAward"
+      },
+      "EditWorkRequest": {
+        "properties": {
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "category": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Category"
+          },
+          "coverUrl": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Coverurl"
+          },
+          "demoUrl": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Demourl"
+          },
+          "videoUrl": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Videourl"
+          },
+          "tokenPay": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tokenpay"
+          }
+        },
+        "type": "object",
+        "title": "EditWorkRequest"
+      },
+      "EditWorkResult": {
+        "properties": {
+          "workId": {
+            "type": "string",
+            "title": "Workid"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "listed",
+              "rejected",
+              "halted"
+            ],
+            "title": "Status"
+          }
+        },
+        "type": "object",
+        "required": [
+          "workId",
+          "status"
+        ],
+        "title": "EditWorkResult"
+      },
+      "Envelope_AdminReviewQueue_": {
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/AdminReviewQueue"
+          }
+        },
+        "type": "object",
+        "required": [
+          "data"
+        ],
+        "title": "Envelope[AdminReviewQueue]"
+      },
+      "Envelope_Awards_": {
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/Awards"
+          }
+        },
+        "type": "object",
+        "required": [
+          "data"
+        ],
+        "title": "Envelope[Awards]"
+      },
+      "Envelope_CreateWorkResult_": {
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/CreateWorkResult"
+          }
+        },
+        "type": "object",
+        "required": [
+          "data"
+        ],
+        "title": "Envelope[CreateWorkResult]"
+      },
+      "Envelope_EditWorkResult_": {
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/EditWorkResult"
+          }
+        },
+        "type": "object",
+        "required": [
+          "data"
+        ],
+        "title": "Envelope[EditWorkResult]"
+      },
+      "Envelope_EventConfigOut_": {
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/EventConfigOut"
+          }
+        },
+        "type": "object",
+        "required": [
+          "data"
+        ],
+        "title": "Envelope[EventConfigOut]"
+      },
+      "Envelope_Feed_": {
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/Feed"
+          }
+        },
+        "type": "object",
+        "required": [
+          "data"
+        ],
+        "title": "Envelope[Feed]"
+      },
+      "Envelope_Health_": {
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/Health"
+          }
+        },
+        "type": "object",
+        "required": [
+          "data"
+        ],
+        "title": "Envelope[Health]"
+      },
+      "Envelope_InvestResult_": {
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/InvestResult"
+          }
+        },
+        "type": "object",
+        "required": [
+          "data"
+        ],
+        "title": "Envelope[InvestResult]"
+      },
+      "Envelope_InvestorReport_": {
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/InvestorReport"
+          }
+        },
+        "type": "object",
+        "required": [
+          "data"
+        ],
+        "title": "Envelope[InvestorReport]"
+      },
+      "Envelope_Market_": {
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/Market"
+          }
+        },
+        "type": "object",
+        "required": [
+          "data"
+        ],
+        "title": "Envelope[Market]"
+      },
+      "Envelope_ModerationResult_": {
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/ModerationResult"
+          }
+        },
+        "type": "object",
+        "required": [
+          "data"
+        ],
+        "title": "Envelope[ModerationResult]"
+      },
+      "Envelope_Rankings_": {
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/Rankings"
+          }
+        },
+        "type": "object",
+        "required": [
+          "data"
+        ],
+        "title": "Envelope[Rankings]"
+      },
+      "Envelope_ReviewCreated_": {
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/ReviewCreated"
+          }
+        },
+        "type": "object",
+        "required": [
+          "data"
+        ],
+        "title": "Envelope[ReviewCreated]"
+      },
+      "Envelope_Session_": {
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/Session"
+          }
+        },
+        "type": "object",
+        "required": [
+          "data"
+        ],
+        "title": "Envelope[Session]"
+      },
+      "Envelope_Settlement_": {
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/Settlement"
+          }
+        },
+        "type": "object",
+        "required": [
+          "data"
+        ],
+        "title": "Envelope[Settlement]"
+      },
+      "Envelope_ShareClaimResult_": {
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/ShareClaimResult"
+          }
+        },
+        "type": "object",
+        "required": [
+          "data"
+        ],
+        "title": "Envelope[ShareClaimResult]"
+      },
+      "Envelope_UploadResult_": {
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/UploadResult"
+          }
+        },
+        "type": "object",
+        "required": [
+          "data"
+        ],
+        "title": "Envelope[UploadResult]"
+      },
+      "Envelope_Wallet_": {
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/Wallet"
+          }
+        },
+        "type": "object",
+        "required": [
+          "data"
+        ],
+        "title": "Envelope[Wallet]"
+      },
+      "Envelope_WorkDecisionResult_": {
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/WorkDecisionResult"
+          }
+        },
+        "type": "object",
+        "required": [
+          "data"
+        ],
+        "title": "Envelope[WorkDecisionResult]"
+      },
+      "Envelope_WorkPage_": {
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/WorkPage"
+          }
+        },
+        "type": "object",
+        "required": [
+          "data"
+        ],
+        "title": "Envelope[WorkPage]"
+      },
+      "Envelope_WorkReport_": {
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/WorkReport"
+          }
+        },
+        "type": "object",
+        "required": [
+          "data"
+        ],
+        "title": "Envelope[WorkReport]"
+      },
+      "Envelope_Work_": {
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/Work"
+          }
+        },
+        "type": "object",
+        "required": [
+          "data"
+        ],
+        "title": "Envelope[Work]"
+      },
+      "EventConfigOut": {
+        "properties": {
+          "tradingEnabled": {
+            "type": "boolean",
+            "title": "Tradingenabled"
+          },
+          "awardsPublished": {
+            "type": "boolean",
+            "title": "Awardspublished"
+          },
+          "headline": {
+            "type": "string",
+            "title": "Headline"
+          },
+          "pickOfTheDay": {
+            "type": "string",
+            "title": "Pickoftheday"
+          },
+          "phase": {
+            "type": "string",
+            "enum": [
+              "before_open",
+              "voting",
+              "locked",
+              "closed"
+            ],
+            "title": "Phase"
+          }
+        },
+        "type": "object",
+        "required": [
+          "tradingEnabled",
+          "awardsPublished",
+          "headline",
+          "pickOfTheDay",
+          "phase"
+        ],
+        "title": "EventConfigOut"
+      },
+      "EventPatchRequest": {
+        "properties": {
+          "tradingEnabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tradingenabled"
+          },
+          "awardsPublished": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Awardspublished"
+          },
+          "headline": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Headline"
+          },
+          "pickOfTheDay": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pickoftheday"
+          }
+        },
+        "type": "object",
+        "title": "EventPatchRequest"
+      },
+      "Feed": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/FeedItem"
+            },
+            "type": "array",
+            "title": "Items"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "title": "Feed"
+      },
+      "FeedItem": {
+        "properties": {
+          "workId": {
+            "type": "string",
+            "title": "Workid"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "number": {
+            "type": "string",
+            "title": "Number"
+          },
+          "nickname": {
+            "type": "string",
+            "title": "Nickname"
+          },
+          "avatarUrl": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Avatarurl"
+          },
+          "createdAt": {
+            "type": "string",
+            "title": "Createdat"
+          }
+        },
+        "type": "object",
+        "required": [
+          "workId",
+          "title",
+          "number",
+          "nickname",
+          "createdAt"
+        ],
+        "title": "FeedItem"
+      },
+      "HTTPValidationError": {
+        "properties": {
+          "detail": {
+            "items": {
+              "$ref": "#/components/schemas/ValidationError"
+            },
+            "type": "array",
+            "title": "Detail"
+          }
+        },
+        "type": "object",
+        "title": "HTTPValidationError"
+      },
+      "Health": {
+        "properties": {
+          "ok": {
+            "type": "boolean",
+            "title": "Ok"
+          },
+          "eventId": {
+            "type": "string",
+            "title": "Eventid"
+          },
+          "phase": {
+            "type": "string",
+            "enum": [
+              "before_open",
+              "voting",
+              "locked",
+              "closed"
+            ],
+            "title": "Phase"
+          },
+          "version": {
+            "type": "string",
+            "title": "Version"
+          }
+        },
+        "type": "object",
+        "required": [
+          "ok",
+          "eventId",
+          "phase",
+          "version"
+        ],
+        "title": "Health"
+      },
+      "Holding": {
+        "properties": {
+          "workId": {
+            "type": "string",
+            "title": "Workid"
+          },
+          "amount": {
+            "type": "integer",
+            "title": "Amount"
+          }
+        },
+        "type": "object",
+        "required": [
+          "workId",
+          "amount"
+        ],
+        "title": "Holding"
+      },
+      "InvestRequest": {
+        "properties": {
+          "amount": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Amount"
+          },
+          "comment": {
+            "type": "string",
+            "title": "Comment",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "title": "InvestRequest"
+      },
+      "InvestResult": {
+        "properties": {
+          "balance": {
+            "type": "integer",
+            "title": "Balance"
+          },
+          "investedWorks": {
+            "type": "integer",
+            "title": "Investedworks"
+          },
+          "diversified": {
+            "type": "boolean",
+            "title": "Diversified"
+          },
+          "reallocationsUsed": {
+            "type": "integer",
+            "title": "Reallocationsused"
+          },
+          "state": {
+            "type": "string",
+            "const": "accepted",
+            "title": "State",
+            "default": "accepted"
+          }
+        },
+        "type": "object",
+        "required": [
+          "balance",
+          "investedWorks",
+          "diversified",
+          "reallocationsUsed"
+        ],
+        "title": "InvestResult"
+      },
+      "InvestorAward": {
+        "properties": {
+          "accountId": {
+            "type": "string",
+            "title": "Accountid"
+          },
+          "share": {
+            "type": "number",
+            "title": "Share"
+          },
+          "hits": {
+            "items": {
+              "$ref": "#/components/schemas/InvestorHit"
+            },
+            "type": "array",
+            "title": "Hits"
+          }
+        },
+        "type": "object",
+        "required": [
+          "accountId",
+          "share"
+        ],
+        "title": "InvestorAward"
+      },
+      "InvestorHit": {
+        "properties": {
+          "rank": {
+            "type": "integer",
+            "title": "Rank"
+          },
+          "workId": {
+            "type": "string",
+            "title": "Workid"
+          },
+          "amount": {
+            "type": "integer",
+            "title": "Amount"
+          },
+          "subShare": {
+            "type": "number",
+            "title": "Subshare"
+          }
+        },
+        "type": "object",
+        "required": [
+          "rank",
+          "workId",
+          "amount",
+          "subShare"
+        ],
+        "title": "InvestorHit"
+      },
+      "InvestorReport": {
+        "properties": {
+          "investedWorks": {
+            "type": "integer",
+            "title": "Investedworks"
+          },
+          "inviteCode": {
+            "type": "string",
+            "title": "Invitecode"
+          },
+          "link": {
+            "type": "string",
+            "title": "Link"
+          }
+        },
+        "type": "object",
+        "required": [
+          "investedWorks",
+          "inviteCode",
+          "link"
+        ],
+        "title": "InvestorReport"
+      },
+      "InvestorRow": {
+        "properties": {
+          "rank": {
+            "type": "integer",
+            "title": "Rank"
+          },
+          "accountId": {
+            "type": "string",
+            "title": "Accountid"
+          },
+          "nickname": {
+            "type": "string",
+            "title": "Nickname"
+          },
+          "investedWorks": {
+            "type": "integer",
+            "title": "Investedworks"
+          },
+          "balance": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Balance"
+          }
+        },
+        "type": "object",
+        "required": [
+          "rank",
+          "accountId",
+          "nickname",
+          "investedWorks"
+        ],
+        "title": "InvestorRow"
+      },
+      "Market": {
+        "properties": {
+          "listed": {
+            "type": "integer",
+            "title": "Listed"
+          },
+          "headline": {
+            "type": "string",
+            "title": "Headline"
+          },
+          "asOf": {
+            "type": "string",
+            "title": "Asof"
+          },
+          "categories": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Categories"
+          },
+          "phase": {
+            "type": "string",
+            "enum": [
+              "before_open",
+              "voting",
+              "locked",
+              "closed"
+            ],
+            "title": "Phase"
+          }
+        },
+        "type": "object",
+        "required": [
+          "listed",
+          "headline",
+          "asOf",
+          "categories",
+          "phase"
+        ],
+        "title": "Market"
+      },
+      "ModerationRequest": {
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "hide",
+              "restore"
+            ],
+            "title": "Action",
+            "default": "hide"
+          }
+        },
+        "type": "object",
+        "title": "ModerationRequest"
+      },
+      "ModerationResult": {
+        "properties": {
+          "reviewId": {
+            "type": "string",
+            "title": "Reviewid"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "published",
+              "hidden"
+            ],
+            "title": "Status"
+          }
+        },
+        "type": "object",
+        "required": [
+          "reviewId",
+          "status"
+        ],
+        "title": "ModerationResult"
+      },
+      "RankedRow": {
+        "properties": {
+          "rank": {
+            "type": "integer",
+            "title": "Rank"
+          },
+          "workId": {
+            "type": "string",
+            "title": "Workid"
+          },
+          "number": {
+            "type": "string",
+            "title": "Number"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "category": {
+            "type": "string",
+            "title": "Category"
+          },
+          "author": {
+            "type": "string",
+            "title": "Author"
+          },
+          "votes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Votes"
+          }
+        },
+        "type": "object",
+        "required": [
+          "rank",
+          "workId",
+          "number",
+          "title",
+          "category",
+          "author"
+        ],
+        "title": "RankedRow"
+      },
+      "Rankings": {
+        "properties": {
+          "asOf": {
+            "type": "string",
+            "title": "Asof"
+          },
+          "hidden": {
+            "type": "boolean",
+            "title": "Hidden",
+            "default": false
+          },
+          "board": {
+            "type": "string",
+            "title": "Board",
+            "default": "main"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/RankedRow"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "investors": {
+            "items": {
+              "$ref": "#/components/schemas/InvestorRow"
+            },
+            "type": "array",
+            "title": "Investors"
+          },
+          "reviews": {
+            "items": {
+              "$ref": "#/components/schemas/ReviewRow"
+            },
+            "type": "array",
+            "title": "Reviews"
+          }
+        },
+        "type": "object",
+        "required": [
+          "asOf"
+        ],
+        "title": "Rankings"
+      },
+      "ReallocateRequest": {
+        "properties": {
+          "fromWorkId": {
+            "type": "string",
+            "title": "Fromworkid",
+            "default": ""
+          },
+          "toWorkId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Toworkid"
+          },
+          "amount": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Amount"
+          }
+        },
+        "type": "object",
+        "title": "ReallocateRequest"
+      },
+      "ReviewCreated": {
+        "properties": {
+          "reviewId": {
+            "type": "string",
+            "title": "Reviewid"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "published",
+              "hidden"
+            ],
+            "title": "Status"
+          }
+        },
+        "type": "object",
+        "required": [
+          "reviewId",
+          "status"
+        ],
+        "title": "ReviewCreated"
+      },
+      "ReviewRow": {
+        "properties": {
+          "reviewId": {
+            "type": "string",
+            "title": "Reviewid"
+          },
+          "workId": {
+            "type": "string",
+            "title": "Workid"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "number": {
+            "type": "string",
+            "title": "Number"
+          },
+          "nickname": {
+            "type": "string",
+            "title": "Nickname"
+          },
+          "avatarUrl": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Avatarurl"
+          },
+          "comment": {
+            "type": "string",
+            "title": "Comment"
+          },
+          "createdAt": {
+            "type": "string",
+            "title": "Createdat"
+          }
+        },
+        "type": "object",
+        "required": [
+          "reviewId",
+          "workId",
+          "title",
+          "number",
+          "nickname",
+          "comment",
+          "createdAt"
+        ],
+        "title": "ReviewRow"
+      },
+      "Session": {
+        "properties": {
+          "token": {
+            "type": "string",
+            "title": "Token"
+          },
+          "userId": {
+            "type": "string",
+            "title": "Userid"
+          },
+          "nickname": {
+            "type": "string",
+            "title": "Nickname"
+          },
+          "balance": {
+            "type": "integer",
+            "title": "Balance"
+          }
+        },
+        "type": "object",
+        "required": [
+          "token",
+          "userId",
+          "nickname",
+          "balance"
+        ],
+        "title": "Session"
+      },
+      "Settlement": {
+        "properties": {
+          "ranked": {
+            "items": {
+              "$ref": "#/components/schemas/SettlementRanked"
+            },
+            "type": "array",
+            "title": "Ranked"
+          },
+          "creators": {
+            "items": {
+              "$ref": "#/components/schemas/CreatorAward"
+            },
+            "type": "array",
+            "title": "Creators"
+          },
+          "investors": {
+            "items": {
+              "$ref": "#/components/schemas/InvestorAward"
+            },
+            "type": "array",
+            "title": "Investors"
+          },
+          "creatorTotal": {
+            "type": "number",
+            "title": "Creatortotal",
+            "default": 0.0
+          },
+          "investorTotal": {
+            "type": "number",
+            "title": "Investortotal",
+            "default": 0.0
+          }
+        },
+        "type": "object",
+        "title": "Settlement"
+      },
+      "SettlementRanked": {
+        "properties": {
+          "rank": {
+            "type": "integer",
+            "title": "Rank"
+          },
+          "workId": {
+            "type": "string",
+            "title": "Workid"
+          },
+          "votes": {
+            "type": "integer",
+            "title": "Votes"
+          }
+        },
+        "type": "object",
+        "required": [
+          "rank",
+          "workId",
+          "votes"
+        ],
+        "title": "SettlementRanked"
+      },
+      "ShareClaimResult": {
+        "properties": {
+          "granted": {
+            "type": "integer",
+            "title": "Granted"
+          },
+          "todayGranted": {
+            "type": "integer",
+            "title": "Todaygranted"
+          },
+          "dailyLimit": {
+            "type": "integer",
+            "title": "Dailylimit"
+          },
+          "balance": {
+            "type": "integer",
+            "title": "Balance"
+          }
+        },
+        "type": "object",
+        "required": [
+          "granted",
+          "todayGranted",
+          "dailyLimit",
+          "balance"
+        ],
+        "title": "ShareClaimResult"
+      },
+      "SubmitWorkRequest": {
+        "properties": {
+          "title": {
+            "type": "string",
+            "title": "Title",
+            "default": ""
+          },
+          "description": {
+            "type": "string",
+            "title": "Description",
+            "default": ""
+          },
+          "category": {
+            "type": "string",
+            "title": "Category",
+            "default": "其他"
+          },
+          "coverUrl": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Coverurl"
+          },
+          "demoUrl": {
+            "type": "string",
+            "title": "Demourl",
+            "default": ""
+          },
+          "videoUrl": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Videourl"
+          },
+          "tokenPay": {
+            "type": "boolean",
+            "title": "Tokenpay",
+            "default": false
+          }
+        },
+        "type": "object",
+        "title": "SubmitWorkRequest"
+      },
+      "UploadRequest": {
+        "properties": {
+          "data": {
+            "type": "string",
+            "title": "Data",
+            "default": ""
+          },
+          "type": {
+            "type": "string",
+            "title": "Type",
+            "default": "image"
+          }
+        },
+        "type": "object",
+        "title": "UploadRequest"
+      },
+      "UploadResult": {
+        "properties": {
+          "url": {
+            "type": "string",
+            "title": "Url"
+          }
+        },
+        "type": "object",
+        "required": [
+          "url"
+        ],
+        "title": "UploadResult"
+      },
+      "ValidationError": {
+        "properties": {
+          "loc": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "type": "array",
+            "title": "Location"
+          },
+          "msg": {
+            "type": "string",
+            "title": "Message"
+          },
+          "type": {
+            "type": "string",
+            "title": "Error Type"
+          },
+          "input": {
+            "title": "Input"
+          },
+          "ctx": {
+            "type": "object",
+            "title": "Context"
+          }
+        },
+        "type": "object",
+        "required": [
+          "loc",
+          "msg",
+          "type"
+        ],
+        "title": "ValidationError"
+      },
+      "Wallet": {
+        "properties": {
+          "balance": {
+            "type": "integer",
+            "title": "Balance"
+          },
+          "investedWorks": {
+            "type": "integer",
+            "title": "Investedworks"
+          },
+          "reallocationsUsed": {
+            "type": "integer",
+            "title": "Reallocationsused"
+          },
+          "reallocationLimit": {
+            "type": "integer",
+            "title": "Reallocationlimit"
+          },
+          "holdings": {
+            "items": {
+              "$ref": "#/components/schemas/Holding"
+            },
+            "type": "array",
+            "title": "Holdings"
+          }
+        },
+        "type": "object",
+        "required": [
+          "balance",
+          "investedWorks",
+          "reallocationsUsed",
+          "reallocationLimit"
+        ],
+        "title": "Wallet"
+      },
+      "Work": {
+        "properties": {
+          "workId": {
+            "type": "string",
+            "title": "Workid"
+          },
+          "number": {
+            "type": "string",
+            "title": "Number"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "description": {
+            "type": "string",
+            "title": "Description",
+            "default": ""
+          },
+          "category": {
+            "type": "string",
+            "title": "Category"
+          },
+          "coverUrl": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Coverurl"
+          },
+          "demoUrl": {
+            "type": "string",
+            "title": "Demourl"
+          },
+          "videoUrl": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Videourl"
+          },
+          "tokenPay": {
+            "type": "boolean",
+            "title": "Tokenpay",
+            "default": false
+          },
+          "author": {
+            "type": "string",
+            "title": "Author"
+          },
+          "authorId": {
+            "type": "string",
+            "title": "Authorid"
+          },
+          "avatarUrl": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Avatarurl"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "listed",
+              "rejected",
+              "halted"
+            ],
+            "title": "Status"
+          },
+          "createdAt": {
+            "type": "string",
+            "title": "Createdat"
+          }
+        },
+        "type": "object",
+        "required": [
+          "workId",
+          "number",
+          "title",
+          "category",
+          "demoUrl",
+          "author",
+          "authorId",
+          "status",
+          "createdAt"
+        ],
+        "title": "Work"
+      },
+      "WorkAdmin": {
+        "properties": {
+          "workId": {
+            "type": "string",
+            "title": "Workid"
+          },
+          "number": {
+            "type": "string",
+            "title": "Number"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "description": {
+            "type": "string",
+            "title": "Description",
+            "default": ""
+          },
+          "category": {
+            "type": "string",
+            "title": "Category"
+          },
+          "coverUrl": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Coverurl"
+          },
+          "demoUrl": {
+            "type": "string",
+            "title": "Demourl"
+          },
+          "videoUrl": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Videourl"
+          },
+          "tokenPay": {
+            "type": "boolean",
+            "title": "Tokenpay",
+            "default": false
+          },
+          "author": {
+            "type": "string",
+            "title": "Author"
+          },
+          "authorId": {
+            "type": "string",
+            "title": "Authorid"
+          },
+          "avatarUrl": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Avatarurl"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "listed",
+              "rejected",
+              "halted"
+            ],
+            "title": "Status"
+          },
+          "createdAt": {
+            "type": "string",
+            "title": "Createdat"
+          },
+          "rejectReason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rejectreason"
+          },
+          "haltedReason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Haltedreason"
+          }
+        },
+        "type": "object",
+        "required": [
+          "workId",
+          "number",
+          "title",
+          "category",
+          "demoUrl",
+          "author",
+          "authorId",
+          "status",
+          "createdAt"
+        ],
+        "title": "WorkAdmin"
+      },
+      "WorkDecisionRequest": {
+        "properties": {
+          "approve": {
+            "type": "boolean",
+            "title": "Approve",
+            "default": false
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          }
+        },
+        "type": "object",
+        "title": "WorkDecisionRequest"
+      },
+      "WorkDecisionResult": {
+        "properties": {
+          "workId": {
+            "type": "string",
+            "title": "Workid"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "listed",
+              "rejected",
+              "halted"
+            ],
+            "title": "Status"
+          }
+        },
+        "type": "object",
+        "required": [
+          "workId",
+          "status"
+        ],
+        "title": "WorkDecisionResult"
+      },
+      "WorkPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/Work"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          },
+          "nextCursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nextcursor"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items",
+          "total"
+        ],
+        "title": "WorkPage"
+      },
+      "WorkReport": {
+        "properties": {
+          "workId": {
+            "type": "string",
+            "title": "Workid"
+          },
+          "number": {
+            "type": "string",
+            "title": "Number"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "investors": {
+            "type": "integer",
+            "title": "Investors"
+          },
+          "mine": {
+            "type": "integer",
+            "title": "Mine"
+          }
+        },
+        "type": "object",
+        "required": [
+          "workId",
+          "number",
+          "title",
+          "investors",
+          "mine"
+        ],
+        "title": "WorkReport"
+      }
+    },
+    "securitySchemes": {
+      "HTTPBearer": {
+        "type": "http",
+        "description": "主站登录态换来的活动 token（当前为 dev:<accountId>）",
+        "scheme": "bearer"
       }
     }
   }
