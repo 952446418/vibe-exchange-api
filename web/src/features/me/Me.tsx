@@ -31,11 +31,20 @@ export function MePage() {
     enabled: signedIn,
     retry: false,
   });
+  const market = useQuery({
+    queryKey: ["market"],
+    queryFn: api.market,
+    enabled: signedIn,
+    retry: false,
+  });
   const works = useQuery({
     queryKey: ["works", "me"],
     queryFn: () => api.list({}, undefined),
   });
 
+  // 开盘前和锁仓后后端都不发钞，这里直接把入口说明白，别让人点出一个 409
+  const phase = market.data?.phase;
+  const shareOpen = !phase || phase === "voting";
   const intent = useMutation({ mutationFn: () => api.shareIntent() });
   const claim = useMutation({
     mutationFn: (shareId: string) => api.shareClaim(shareId),
@@ -154,10 +163,17 @@ export function MePage() {
             <p className={styles.hint}>
               把作品推荐给朋友，朋友点开你的链接就算一次有效分享，当天最多领 3 次。
             </p>
+            {!shareOpen && (
+              <p className={styles.hint}>
+                {phase === "before_open"
+                  ? "活动 12 月 21 日开盘后才能分享领票。"
+                  : "已封榜锁仓，不能再领票。"}
+              </p>
+            )}
             <div className={styles.actions}>
               <button
                 className="btn"
-                disabled={intent.isPending}
+                disabled={intent.isPending || !shareOpen}
                 onClick={() =>
                   intent.mutate(undefined, {
                     onSuccess: (data) => {
