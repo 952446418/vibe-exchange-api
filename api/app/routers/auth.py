@@ -17,10 +17,20 @@ import os
 import uuid
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, Depends
+from typing import Annotated
 
-from app.deps import API_PREFIX, ERROR_RESPONSES, AccountDep, require_event
-from app.errors import forbidden, invalid
+from fastapi import APIRouter, Depends
+from fastapi.security import HTTPAuthorizationCredentials
+
+from app.deps import (
+    API_PREFIX,
+    DEMO_ACCOUNT_ID,
+    ERROR_RESPONSES,
+    AccountDep,
+    bearer_scheme,
+    require_event,
+)
+from app.errors import forbidden, invalid, need_login
 from app.models import AccountRecord, AuditRecord
 from app.schemas import (
     BindRequest,
@@ -98,10 +108,83 @@ def _audit(ctx: CtxDep, *, action: str, actor: str, target: str | None, detail: 
     )
 
 
-@router.post("/auth/session", response_model=Envelope[Session], summary="用已有身份换活动 token")
-def auth_session(account: AccountDep, ctx: CtxDep) -> Envelope[Session]:
-    limiter.hit("auth", account_id=account.accountId, ip_hash=ctx.ipHash)
-    store.touch_user(account.accountId)
+@router.post(
+    "/auth/session",
+    response_model=Envelope[Session],
+    summary="进活动：带旧 token 就续签，没有就按身份模式开号",
+)
+def auth_session(
+    ctx: CtxDep,
+    credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer_scheme)] = None,
+) -> Envelope[Session]:
+    """前端「一键进入活动」的唯一入口。
+
+    三种情况：
+    1. 带了有效活动 token → 续签，认回原来的账号（刷新页面/换 tab 不丢身份）
+    2. 没带或带了个过期的 → `VIBE_IDENTITY_MODE=sso` 要求去主站登录；
+       `local`/`both` 则按设备开一个本地账号，让活动页在没接主站时也能自闭环
+    3. 同一台设备上只开过一个本地账号 → 直接复用，不每次点开都新增账号
+    """
+    limiter.hit("auth", account_id=None, ip_hash=ctx.ipHash)
+    token = credentials.credentials.strip() if credentials else ""
+    if token.startswith("dev:") or token == "demo":
+        # 开发/联调态：dev token 也允许续签成正式签名 token（生产这两个开关都是关的）
+        if tokens.dev_tokens_allowed():
+            dev_id = DEMO_ACCOUNT_ID if token == "demo" else token[4:].strip()
+            if dev_id:
+                account = store.account(
+                    dev_id, None, device_id=ctx.deviceId, ip_hash=ctx.ipHash
+                )
+                store.touch_user(account.accountId)
+                return Envelope(data=_session(account))
+    if token:
+        try:
+            claims = tokens.verify(token)
+        except Exception:  # 过期/被改/换过密钥：当作没登录，走下面的兜底
+            claims = None
+        if claims:
+            account = store.account(
+                str(claims["sub"]), None, device_id=ctx.deviceId, ip_hash=ctx.ipHash
+            )
+            store.touch_user(account.accountId)
+            return Envelope(data=_session(account))
+        if identity_mode() == "sso":
+            raise need_login()
+
+    if identity_mode() == "sso":
+        raise need_login()
+
+    device_id = (ctx.deviceId or "").strip()[:64] or None
+    if device_id:
+        known = store.accounts_on_device(device_id)
+        if len(known) == 1:
+            account = store.account(
+                next(iter(known)), None, device_id=device_id, ip_hash=ctx.ipHash
+            )
+            store.touch_user(account.accountId)
+            return Envelope(data=_session(account))
+
+    flags = assess_registration(device_id=device_id, ip_hash=ctx.ipHash, store=store)
+    account = store.ensure_user(
+        nickname=f"投资人{uuid.uuid4().hex[:4]}",
+        source="local",
+        device_id=device_id,
+        ip_hash=ctx.ipHash,
+    )
+    if flags:
+        account = store.account(
+            account.accountId, None, device_id=device_id, ip_hash=ctx.ipHash
+        )
+        store.add_flags(account.accountId, flags)
+        account = store.account(account.accountId)
+    store.add_event(account.accountId, "user.register", payload={"source": "session"}, ctx=ctx)
+    _audit(
+        ctx,
+        action="user.register",
+        actor=account.accountId,
+        target=device_id,
+        detail="一键进入活动，按设备开本地账号",
+    )
     return Envelope(data=_session(account))
 
 
@@ -200,7 +283,9 @@ def register(payload: RegisterRequest, ctx: CtxDep) -> Envelope[Session]:
     account = store.ensure_user(
         nickname=nickname, source="local", device_id=device_id, ip_hash=ctx.ipHash
     )
-    account.riskFlags = flags
+    if flags:
+        store.add_flags(account.accountId, flags)
+        account = store.account(account.accountId)
     store.add_event(account.accountId, "user.register", payload={"source": "local"}, ctx=ctx)
 
     _audit(

@@ -252,3 +252,28 @@ def test_register_rejects_too_short_nickname(client, nickname) -> None:
 def test_event_clock_is_fixed_in_tests() -> None:
     """顺带守一下时钟夹具：事件时间都来自同一个受控时钟。"""
     assert now().year == 2026
+
+
+# —— 一键进活动（没接主站时也要能自闭环） ——
+
+
+def test_session_without_ticket_opens_local_account(client) -> None:
+    first = client.post(f"{API}/auth/session", json={}, headers={"X-Device-Id": "session-dev"})
+    assert first.status_code == 200, first.text
+    data = first.json()["data"]
+    assert data["token"].startswith("v1.")
+    assert data["balance"] == 300
+
+    # 同一台设备再进一次：复用同一个账号，不新增
+    again = client.post(f"{API}/auth/session", json={}, headers={"X-Device-Id": "session-dev"})
+    assert again.json()["data"]["userId"] == data["userId"]
+    assert len(store.list_accounts()) == 1
+
+
+def test_session_requires_login_when_mode_is_sso(client, monkeypatch) -> None:
+    monkeypatch.setenv("VIBE_IDENTITY_MODE", "sso")
+    limiter.reset()
+    response = client.post(f"{API}/auth/session", json={}, headers={"X-Device-Id": "session-sso"})
+    assert response.status_code == 401
+    assert response.json()["error"]["code"] == "NEED_LOGIN"
+    assert len(store.list_accounts()) == 0

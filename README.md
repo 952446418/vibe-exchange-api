@@ -99,6 +99,7 @@ npm run check
 
 | 接口 | 用途 |
 | --- | --- |
+| `POST /auth/session` | 前端「一键进入活动」：带旧 token 就续签；`sso` 模式没票就 401，`local`/`both` 模式按设备开本地号（同设备复用，不刷号） |
 | `POST /auth/sso` | 主站票据换活动 token；首次自动开号，复访自动认人 |
 | `POST /auth/bind` | 已登录用户绑定主站身份；若该身份已有旧号，自动合并（保留当前 uid、余额去重） |
 | `POST /auth/register` | 活动内注册（私有化/联调），受 `VIBE_IDENTITY_MODE` 控制 |
@@ -120,7 +121,7 @@ npm run check
 | `VIBE_TRUST_PROXY` | `1` | 是否信 `X-Forwarded-For`（nginx 反代时开） |
 | `VIBE_REQUIRE_INVITE` | 关 | 开启后注册必须带白名单邀请码 |
 | `VIBE_INVITE_CODES` | 空 | 邀请码白名单，逗号分隔 |
-| `VIBE_IDENTITY_MODE` | `both` | `sso`=只认主站登录；`local`=只认活动内注册；`both`=都行 |
+| `VIBE_IDENTITY_MODE` | `both` | `sso`=只认主站登录（正式上线用这个）；`local`=只认活动内注册；`both`=都行（联调期） |
 | `VIBE_SSO_SECRET` | 空 | 与主站共享的票据验签密钥（生产必配）；验 `v1.<payload>.<sig>` 票 |
 | `VIBE_SSO_MOCK` | 非 prod 为 true | 是否接受 `mock:<主站id>:<昵称>` 联调票；生产必须关 |
 
