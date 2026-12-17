@@ -72,7 +72,10 @@
 .row span {
   font-size: 15px;
 }
-.row input {
+.row input,
+.row select,
+.row textarea,
+.admin textarea {
   flex: 1;
   min-width: 220px;
   padding: 10px 12px;
@@ -81,6 +84,12 @@
   background: #031d16;
   color: var(--ivory);
   font-size: 14px;
+}
+.admin textarea {
+  width: 100%;
+  min-width: 0;
+  resize: vertical;
+  line-height: 1.7;
 }
 .list {
   display: grid;
@@ -158,7 +167,10 @@
   .list li {
     flex-direction: column;
   }
-  .row input {
+  .row input,
+.row select,
+.row textarea,
+.admin textarea {
     min-width: 0;
     width: 100%;
     flex: 1 0 100%;

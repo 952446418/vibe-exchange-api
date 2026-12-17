@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { api, authSession } from "../../api/client";
+import { api, authSession, type MyWork } from "../../api/client";
 import { bindWithTicket, loginWithTicket, requestTicket } from "../../api/linkgen";
 import { Amount } from "../../components/Amount";
 import { Status } from "../../components/Status";
@@ -43,6 +43,18 @@ export function MePage() {
   const works = useQuery({
     queryKey: ["works", "me"],
     queryFn: () => api.list({}, undefined),
+  });
+  const ledger = useQuery({
+    queryKey: ["walletLedger"],
+    queryFn: api.walletLedger,
+    enabled: signedIn,
+    retry: false,
+  });
+  const mine = useQuery({
+    queryKey: ["myWorks"],
+    queryFn: api.myWorks,
+    enabled: signedIn,
+    retry: false,
   });
 
   // 开盘前和锁仓后后端都不发钞，这里直接把入口说明白，别让人点出一个 409
@@ -302,8 +314,158 @@ export function MePage() {
               </ul>
             )}
           </section>
+          <section className={`panel ${styles.works}`} aria-label="我的作品">
+            <div className={styles.heading}>
+              <h2>我的作品</h2>
+              <small>最多 3 件，改稿后重新进审核</small>
+            </div>
+            {!mine.data?.length ? (
+              <p className={styles.hint}>
+                还没挂牌作品，<Link to="/hall">去挂牌大厅</Link>看看别人怎么写的。
+              </p>
+            ) : (
+              <ul>
+                {mine.data.map((work) => (
+                  <MyWorkRow
+                    key={work.workId}
+                    work={work}
+                    onSaved={() => void cache.invalidateQueries({ queryKey: ["myWorks"] })}
+                  />
+                ))}
+              </ul>
+            )}
+          </section>
+
+          <section className={`panel ${styles.ledger}`} aria-label="百元大钞流水">
+            <div className={styles.heading}>
+              <h2>百元大钞流水</h2>
+              <small>
+                {ledger.data?.items ? `共 ${ledger.data.items.length} 条` : "最近 60 条"}
+              </small>
+            </div>
+            {!ledger.data ? (
+              <Status query={ledger} />
+            ) : (
+              <>
+                {ledger.data.expired && (
+                  <p className={styles.hint}>
+                    活动已收盘，未投出的 {ledger.data.expiredAmount} 元（
+                    {ledger.data.expiredAmount / 100} 张）已作废。
+                  </p>
+                )}
+                {!(ledger.data.items ?? []).length ? (
+                  <p className={`${styles.hint} ${styles.empty}`}>还没有流水。</p>
+                ) : (
+                  <ul>
+                    {(ledger.data.items ?? []).map((item) => (
+                      <li key={item.ledgerId}>
+                        <div>
+                          {item.label}
+                          {item.memo ? <small className={styles.hint}> · {item.memo}</small> : null}
+                        </div>
+                        <b className={item.delta >= 0 ? styles.plus : styles.minus}>
+                          {item.delta >= 0 ? "+" : ""}
+                          {item.delta}
+                        </b>
+                        <span>余 {item.balanceAfter}</span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </>
+            )}
+          </section>
         </>
       )}
     </div>
+  );
+}
+
+const STATUS_TEXT: Record<string, string> = {
+  pending: "待审核",
+  listed: "已挂牌",
+  paused: "已停牌",
+  rejected: "已驳回",
+};
+
+/** 我的作品一行：状态、驳回原因，以及「改稿重提」。 */
+function MyWorkRow({ work, onSaved }: { work: MyWork; onSaved: () => void }) {
+  const [editing, setEditing] = useState(false);
+  const [title, setTitle] = useState(work.title);
+  const [description, setDescription] = useState("");
+  const [note, setNote] = useState("");
+
+  const save = useMutation({
+    mutationFn: () =>
+      api.editWork(work.workId, {
+        title: title.trim() || undefined,
+        description: description.trim() || undefined,
+      }),
+    onSuccess: () => {
+      setNote("已重新提交审核，通过后自动上架");
+      setEditing(false);
+      onSaved();
+    },
+    onError: (e: Error) => setNote(e.message),
+  });
+
+  const tagClass =
+    work.reviewStatus === "rejected"
+      ? `${styles.tag} ${styles.rejected}`
+      : work.reviewStatus === "halted"
+        ? `${styles.tag} ${styles.paused}`
+        : work.reviewStatus === "listed"
+          ? `${styles.tag} ${styles.listed}`
+          : styles.tag;
+
+  return (
+    <li>
+      <div className={styles.row}>
+        <div>
+          <em>{work.number}</em>
+          <b>{work.title}</b>
+        </div>
+        <span className={tagClass}>{STATUS_TEXT[work.status] ?? work.status}</span>
+      </div>
+      <small>
+        {work.category} · {work.investors} 位投资人投过 · 提交于 {work.createdAt.slice(0, 10)}
+      </small>
+      {work.rejectReason && <small>驳回原因：{work.rejectReason}</small>}
+      {work.haltedReason && <small>停牌说明：{work.haltedReason}</small>}
+      {editing ? (
+        <div className={styles.workForm}>
+          <input
+            value={title}
+            aria-label="作品名"
+            onChange={(event) => setTitle(event.target.value)}
+          />
+          <textarea
+            value={description}
+            aria-label="作品介绍"
+            placeholder="补充改了什么（演示链接、截图、功能说明）"
+            onChange={(event) => setDescription(event.target.value)}
+          />
+          <div className={styles.actions}>
+            <button
+              className="btn"
+              disabled={save.isPending}
+              onClick={() => save.mutate()}
+            >
+              {save.isPending ? "提交中…" : "提交重审"}
+            </button>
+            <button className="btn alt" onClick={() => setEditing(false)}>
+              取消
+            </button>
+          </div>
+        </div>
+      ) : (
+        <div className={styles.actions}>
+          <button className="btn alt" onClick={() => setEditing(true)}>
+            {work.reviewStatus === "rejected" ? "改稿重提" : "编辑作品"}
+          </button>
+        </div>
+      )}
+      {note && <small>{note}</small>}
+    </li>
   );
 }

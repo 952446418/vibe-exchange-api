@@ -7,6 +7,7 @@ import uuid
 from fastapi import APIRouter, Depends
 
 from app.config import event_config, runtime_flags
+from app.domain import params
 from app.deps import API_PREFIX, ERROR_RESPONSES, AccountDep, require_event
 from app.domain.clock import iso, now
 from app.domain.rules import ensure_voting
@@ -50,9 +51,9 @@ def create_share_intent(account: AccountDep, ctx: CtxDep) -> Envelope[ShareInten
     limiter.hit("share", account_id=account.accountId, ip_hash=ctx.ipHash)
 
     used = store.share_claims_today(account.accountId)
-    if used >= event_config.share_daily_bonus_limit:
+    if used >= params.share_daily_limit():
         raise conflict(
-            f"今天分享奖励已领满 {event_config.share_daily_bonus_limit} 张", "SHARE_LIMIT"
+            f"今天分享奖励已领满 {params.share_daily_limit()} 张", "SHARE_LIMIT"
         )
 
     intent = store.create_share_intent(account_id=account.accountId, ttl_seconds=24 * 3600)
@@ -61,7 +62,7 @@ def create_share_intent(account: AccountDep, ctx: CtxDep) -> Envelope[ShareInten
         data=ShareIntentResult(
             shareId=intent.intentId,
             expiresAt=intent.expiresAt,
-            remainingToday=event_config.share_daily_bonus_limit - used,
+            remainingToday=params.share_daily_limit() - used,
             link=f"https://linkgen.cc/vibe/?ref={code[3:]}&act={event_config.event_id}",
         )
     )
@@ -79,9 +80,9 @@ def claim_share(
     limiter.hit("share", account_id=account.accountId, ip_hash=ctx.ipHash)
 
     used = store.share_claims_today(account.accountId)
-    if used >= event_config.share_daily_bonus_limit:
+    if used >= params.share_daily_limit():
         raise conflict(
-            f"今天分享奖励已领满 {event_config.share_daily_bonus_limit} 张", "SHARE_LIMIT"
+            f"今天分享奖励已领满 {params.share_daily_limit()} 张", "SHARE_LIMIT"
         )
 
     intent = store.redeem_share_intent(payload.shareId.strip(), account.accountId)
@@ -91,6 +92,13 @@ def claim_share(
     store.add_share_claim(account_id=account.accountId, notes=1)
     store.add_event(account.accountId, "share.claim", payload={"intentId": intent.intentId}, ctx=ctx)
     balance = store.add_balance(account.accountId, event_config.note_value)
+    store.add_ledger(
+        account.accountId,
+        "grant.share",
+        event_config.note_value,
+        balance,
+        memo=f"分享有效点击奖励（今日第 {used + 1} 张）",
+    )
     store.add_audit(
         AuditRecord(
             auditId=str(uuid.uuid4()),
@@ -109,7 +117,7 @@ def claim_share(
         data=ShareClaimResult(
             granted=1,
             todayGranted=used + 1,
-            dailyLimit=event_config.share_daily_bonus_limit,
+            dailyLimit=params.share_daily_limit(),
             balance=balance,
         )
     )

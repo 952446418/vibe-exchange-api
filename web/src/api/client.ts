@@ -21,6 +21,8 @@ export type OrderFeed = Data<"getFeed">["items"];
 export type InvestResult = Data<"invest">;
 export type InvestorReport = Data<"investorReport">;
 export type Wallet = Data<"wallet">;
+export type WalletLedger = Data<"walletLedger">;
+export type MyWork = Data<"myWorks">[number];
 export type ReallocateResult = Data<"reallocate">;
 export type Market = Data<"getMarket">;
 export type Awards = Data<"getAwards">;
@@ -164,6 +166,21 @@ export const api = {
   investorReport: () =>
     browserDemo ? Promise.resolve(browserDemo.investorReport()) : unwrap(client.GET(`${base}/investor-report`, { params: { path } })),
   wallet: () => browserDemo ? Promise.resolve(browserDemo.wallet()) : unwrap(client.GET(`${base}/wallet`, { params: { path } })),
+  walletLedger: () =>
+    browserDemo ? Promise.resolve(browserDemo.walletLedger()) : unwrap(
+      client.GET(`${base}/wallet/ledger`, { params: { path, query: { limit: 60 } } }),
+    ),
+  myWorks: () =>
+    browserDemo ? Promise.resolve(browserDemo.myWorks()) : unwrap(
+      client.GET(`${base}/me/works`, { params: { path } }),
+    ),
+  editWork: (workId: string, body: { title?: string; description?: string; category?: string }) =>
+    browserDemo ? Promise.resolve(browserDemo.editWork(workId, body)) : unwrap(
+      client.PUT(`${base}/works/{workId}`, {
+        params: { path: { ...path, workId } },
+        body,
+      }),
+    ),
   reallocate: (body: {
     fromWorkId: string;
     toWorkId: string | null;

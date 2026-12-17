@@ -160,6 +160,32 @@ export const browserDemo = {
     return { investedWorks: holdings.size, inviteCode: "DEMO-FRIEND-CLICK" };
   },
   wallet,
+  // 演示模式的流水与作品状态只做形状对齐，真实数据以服务端为准
+  walletLedger() {
+    return {
+      balance,
+      expired: false,
+      expiredAmount: 0,
+      items: [
+        {
+          ledgerId: "demo-grant",
+          kind: "grant.initial",
+          label: "登录即领",
+          delta: 300,
+          balanceAfter: balance,
+          workId: null,
+          memo: "演示数据：登录即领 3 张百元大钞",
+          createdAt: dateNow(),
+        },
+      ],
+    };
+  },
+  myWorks() {
+    return [];
+  },
+  editWork(workId: string, _body?: unknown) {
+    return { workId, status: "pending" };
+  },
   // 纯浏览器演示里分享只走本地计数，够点通交互就行
   shareIntent() {
     return {

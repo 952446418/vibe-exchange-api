@@ -23,12 +23,14 @@ from app.config import beijing_day, event_config
 from app.db import engine as db_engine, session as db_session
 from app.db.tables import (
     AuditRow,
+    AwardGrantRow,
     Base,
     DeviceBindingRow,
     FeedRow,
     HoldingRow,
     IdempotencyRow,
     InvestmentRow,
+    LedgerRow,
     RankSnapshotRow,
     ReviewRow,
     SettingRow,
@@ -43,7 +45,9 @@ from app.domain.clock import iso, now
 from app.models import (
     AccountRecord,
     AuditRecord,
+    AwardGrantRecord,
     FeedRecord,
+    LedgerRecord,
     InvestmentRecord,
     ReviewRecord,
     ShareClaimRecord,
@@ -67,6 +71,13 @@ _IDEMPOTENT_TYPES = {
 
 def _now() -> str:
     return iso(now())
+
+
+def _initial_balance() -> int:
+    """新用户初始额度：张数可在后台调，每张固定 100 元。"""
+    from app.domain.params import initial_notes  # 延迟 import，避免 store ←→ domain 循环
+
+    return initial_notes() * event_config.note_value
 
 
 def _uid() -> str:
@@ -135,12 +146,13 @@ class SqlStore:
         stamp = _now()
         with db_session() as s:
             row = s.get(UserRow, account_id)
+            created = row is None
             if row is None:
                 row = UserRow(
                     uid=account_id,
                     nickname=nickname or f"投资人{account_id[-4:]}",
                     avatar_url=avatar_url,
-                    balance=event_config.initial_notes * event_config.note_value,
+                    balance=_initial_balance(),
                     reallocations_used=0,
                     status="active",
                     source=source,
@@ -166,6 +178,19 @@ class SqlStore:
                 if device_id:
                     self._bind_device(s, device_id, account_id, stamp)
             s.flush()
+            if created and row.balance:
+                s.add(
+                    LedgerRow(
+                        ledger_id=uuid.uuid4().hex,
+                        uid=account_id,
+                        kind="grant.initial",
+                        delta=row.balance,
+                        balance_after=row.balance,
+                        work_id=None,
+                        memo=f"登录即领 {row.balance // event_config.note_value} 张百元大钞",
+                        created_at=stamp,
+                    )
+                )
             return self._account(row)
 
     @staticmethod
@@ -336,7 +361,7 @@ class SqlStore:
         """合并：持仓/投票/评语/发钞/身份全部迁到 keep，余额按去重后的额度结算。"""
         if keep_uid == drop_uid:
             return self.get_account(keep_uid)  # type: ignore[return-value]
-        grant = event_config.initial_notes * event_config.note_value
+        grant = _initial_balance()
         with db_session() as s:
             keep = s.get(UserRow, keep_uid)
             drop = s.get(UserRow, drop_uid)
@@ -344,7 +369,21 @@ class SqlStore:
                 return self._account(keep or drop)  # type: ignore[arg-type]
 
             duplicate = grant if (keep.initial_granted and drop.initial_granted) else 0
+            before = keep.balance
             keep.balance = max(0, keep.balance + drop.balance - duplicate)
+            if drop.balance and keep.balance != before:
+                s.add(
+                    LedgerRow(
+                        ledger_id=uuid.uuid4().hex,
+                        uid=keep_uid,
+                        kind="merge",
+                        delta=keep.balance - before,
+                        balance_after=keep.balance,
+                        work_id=None,
+                        memo=f"合并账号余额（扣除重复初始额度 {duplicate} 元）",
+                        created_at=_now(),
+                    )
+                )
             keep.reallocations_used = max(keep.reallocations_used, drop.reallocations_used)
             keep.risk_flags = sorted(set(keep.risk_flags or []) | set(drop.risk_flags or []))
             if drop.status == "frozen":
@@ -525,6 +564,138 @@ class SqlStore:
             row = s.get(SettingRow, key)
             if row is not None:
                 s.delete(row)
+
+    # —— 余额流水 ——
+
+    def add_ledger(
+        self,
+        uid: str,
+        kind: str,
+        delta: int,
+        balance_after: int,
+        *,
+        work_id: str | None = None,
+        memo: str | None = None,
+    ) -> LedgerRecord:
+        record = LedgerRecord(
+            ledgerId=uuid.uuid4().hex,
+            uid=uid,
+            kind=kind,
+            delta=delta,
+            balanceAfter=balance_after,
+            workId=work_id,
+            memo=memo,
+            createdAt=_now(),
+        )
+        with db_session() as s:
+            s.add(
+                LedgerRow(
+                    ledger_id=record.ledgerId,
+                    uid=record.uid,
+                    kind=record.kind,
+                    delta=record.delta,
+                    balance_after=record.balanceAfter,
+                    work_id=record.workId,
+                    memo=record.memo,
+                    created_at=record.createdAt,
+                )
+            )
+        return record
+
+    def list_ledger(self, uid: str, limit: int = 50) -> list[LedgerRecord]:
+        with db_session() as s:
+            rows = s.scalars(
+                select(LedgerRow)
+                .where(LedgerRow.uid == uid)
+                .order_by(LedgerRow.created_at.desc(), LedgerRow.ledger_id.desc())
+                .limit(limit)
+            ).all()
+            return [
+                LedgerRecord(
+                    ledgerId=row.ledger_id,
+                    uid=row.uid,
+                    kind=row.kind,
+                    delta=row.delta,
+                    balanceAfter=row.balance_after,
+                    workId=row.work_id,
+                    memo=row.memo,
+                    createdAt=row.created_at,
+                )
+                for row in rows
+            ]
+
+    # —— 发奖台账 ——
+
+    def add_award_grant(self, record: AwardGrantRecord) -> AwardGrantRecord:
+        with db_session() as s:
+            s.add(
+                AwardGrantRow(
+                    grant_id=record.grantId,
+                    award=record.award,
+                    account_id=record.accountId,
+                    recipient=record.recipient,
+                    work_id=record.workId,
+                    form=record.form,
+                    credential=record.credential,
+                    status=record.status,
+                    note=record.note,
+                    created_by=record.createdBy,
+                    created_at=record.createdAt,
+                    updated_at=record.updatedAt,
+                )
+            )
+        return record
+
+    @staticmethod
+    def _grant(row: AwardGrantRow) -> AwardGrantRecord:
+        return AwardGrantRecord(
+            grantId=row.grant_id,
+            award=row.award,
+            accountId=row.account_id,
+            recipient=row.recipient,
+            workId=row.work_id,
+            form=row.form,
+            credential=row.credential,
+            status=row.status,
+            note=row.note,
+            createdBy=row.created_by,
+            createdAt=row.created_at,
+            updatedAt=row.updated_at,
+        )
+
+    def list_award_grants(self, *, limit: int = 100) -> list[AwardGrantRecord]:
+        with db_session() as s:
+            rows = s.scalars(
+                select(AwardGrantRow).order_by(AwardGrantRow.created_at.desc()).limit(limit)
+            ).all()
+            return [self._grant(row) for row in rows]
+
+    def get_award_grant(self, grant_id: str) -> AwardGrantRecord | None:
+        with db_session() as s:
+            row = s.get(AwardGrantRow, grant_id)
+            return self._grant(row) if row is not None else None
+
+    def update_award_grant(
+        self,
+        grant_id: str,
+        *,
+        status: str | None = None,
+        credential: str | None = None,
+        note: str | None = None,
+    ) -> AwardGrantRecord | None:
+        with db_session() as s:
+            row = s.get(AwardGrantRow, grant_id)
+            if row is None:
+                return None
+            if status is not None:
+                row.status = status
+            if credential is not None:
+                row.credential = credential
+            if note is not None:
+                row.note = note
+            row.updated_at = _now()
+            s.flush()
+            return self._grant(row)
 
     def add_audit(self, record: AuditRecord) -> AuditRecord:
         with db_session() as s:
@@ -902,6 +1073,18 @@ class SqlStore:
                 if account is not None:
                     account.balance += row.amount
                     balance = account.balance
+                    s.add(
+                        LedgerRow(
+                            ledger_id=uuid.uuid4().hex,
+                            uid=row.account_id,
+                            kind="refund.exclude",
+                            delta=row.amount,
+                            balance_after=balance,
+                            work_id=row.work_id,
+                            memo=f"投票被人工剔除退回：{reason}",
+                            created_at=_now(),
+                        )
+                    )
                 s.flush()
                 return self._investment(row), balance
             s.flush()

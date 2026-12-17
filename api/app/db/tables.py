@@ -251,12 +251,14 @@ class RankSnapshotRow(Base):
 
 __all__ = [
     "AuditRow",
+    "AwardGrantRow",
     "DeviceBindingRow",
     "Base",
     "FeedRow",
     "HoldingRow",
     "IdempotencyRow",
     "InvestmentRow",
+    "LedgerRow",
     "RankSnapshotRow",
     "ReviewRow",
     "ShareClaimRow",
@@ -294,3 +296,52 @@ class DeviceBindingRow(Base):
     device_id: Mapped[str] = mapped_column(String(64), primary_key=True)
     uid: Mapped[str] = mapped_column(String(64), primary_key=True)
     created_at: Mapped[str] = mapped_column(String(40))
+
+
+class LedgerRow(Base):
+    """百元大钞流水：每一次余额变动都留一条，供「我的钱包」和结算对账用。
+
+    为什么单开一张表而不是从持仓/评语反推：改投（reallocate）只改持仓、不新增投票记录，
+    作废、合并账号、人工剔除也都会动余额；只有逐笔流水能还原「钱是怎么没的」。
+    """
+
+    __tablename__ = "event_wallet_ledger"
+
+    ledger_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    uid: Mapped[str] = mapped_column(String(64), index=True)
+    # grant.initial / grant.share / vote / reallocate.out / reallocate.in
+    # / reallocate.refund / refund.exclude / merge / adjust
+    kind: Mapped[str] = mapped_column(String(32), index=True)
+    # 正数入账、负数出账，单位元
+    delta: Mapped[int] = mapped_column(Integer)
+    balance_after: Mapped[int] = mapped_column(Integer)
+    work_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    memo: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    created_at: Mapped[str] = mapped_column(String(40), index=True)
+
+    __table_args__ = (Index("ix_wallet_ledger_uid_created", "uid", "created_at"),)
+
+
+class AwardGrantRow(Base):
+    """发奖台账：谁得了什么奖、以什么形式发（Token 直充 / 兑换码）、凭证号与状态。
+
+    奖金由合作方发放，站内只负责「名单确认 + 发放留痕」，所以不记金额流水，
+    只记奖品形式、凭证与经办人，出问题能对着审计查。
+    """
+
+    __tablename__ = "event_award_grants"
+
+    grant_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    award: Mapped[str] = mapped_column(String(64), index=True)
+    account_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    recipient: Mapped[str] = mapped_column(String(64))
+    work_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    # token_pack=算力包直充 / voucher=兑换码 / cash=现金或转账 / trophy=实物 / other
+    form: Mapped[str] = mapped_column(String(16), default="token_pack")
+    credential: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    # pending=待发 / sent=已发 / failed=失败
+    status: Mapped[str] = mapped_column(String(16), default="pending")
+    note: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    created_by: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    created_at: Mapped[str] = mapped_column(String(40), index=True)
+    updated_at: Mapped[str] = mapped_column(String(40))

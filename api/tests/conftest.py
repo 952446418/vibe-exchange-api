@@ -22,6 +22,7 @@ os.environ.setdefault("DATABASE_URL", "sqlite+pysqlite:///:memory:")
 os.environ.setdefault("VIBE_SNAPSHOT_ENABLED", "0")
 
 from app.config import runtime_flags  # noqa: E402
+from app.domain import params as params_domain  # noqa: E402
 from app.domain import window as window_domain  # noqa: E402
 from app.domain.clock import set_clock  # noqa: E402
 from app.main import create_app  # noqa: E402
@@ -37,13 +38,18 @@ LOCKED = "2026-12-29T10:00:00+08:00"
 def clean_state():
     store.reset()
     window_domain.invalidate()
+    params_domain.invalidate()
     limiter.reset()
     runtime_flags.reset()
     set_clock(VOTING)
+    # 默认挂牌截止时间按「活动收盘」放宽，避免每个用例都要先改参数；
+    # 挂牌窗口本身的拒绝逻辑在 test_event_params.py 里单独验。
+    params_domain.apply({"submitUntil": LOCKED})
     yield
     set_clock(None)
     store.reset()
     window_domain.invalidate()
+    params_domain.invalidate()
     limiter.reset()
     runtime_flags.reset()
 

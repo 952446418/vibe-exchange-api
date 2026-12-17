@@ -19,7 +19,7 @@ set -o pipefail
 docker compose exec -T db pg_dump -U vibe -d vibe --no-owner --no-privileges | gzip >"$target"
 
 # 体积不能当健康指标（活动没开始时库里只有 12 件种子，压缩后才 5KB），
-# 所以数「建表语句」：正常应该有 14 张表。少一张就说明这次 dump 是残的。
+# 所以数「建表语句」：正常应该有 17 张表（门槛取 10，留出加表/迁移期的余量）。少一张就说明这次 dump 是残的。
 size=$(wc -c <"$target" | tr -d ' ')
 tables=$(zcat "$target" | grep -c "^CREATE TABLE" || true)
 if [ "$size" -lt 1024 ] || [ "$tables" -lt "$MIN_TABLES" ]; then

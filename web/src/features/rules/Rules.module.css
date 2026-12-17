@@ -1,0 +1,102 @@
+.rules {
+  padding: 30px clamp(16px, 2.4vw, 34px);
+  display: grid;
+  gap: 14px;
+}
+.kicker {
+  color: var(--gold);
+  font: 700 13px var(--num);
+  letter-spacing: 1px;
+}
+.rules h1 {
+  font-size: clamp(30px, 4vw, 42px);
+  font-family: var(--serif);
+}
+.rules h2 {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+  font-size: 22px;
+  font-family: var(--serif);
+}
+.lead,
+.note {
+  color: var(--dim);
+  line-height: 1.8;
+  font-size: 15px;
+}
+.timeline {
+  display: grid;
+  gap: 10px;
+}
+.timeline li {
+  display: grid;
+  grid-template-columns: 130px 120px 1fr;
+  gap: 12px;
+  align-items: baseline;
+  padding: 10px 14px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: #031d16a8;
+}
+.timeline em {
+  color: var(--gold);
+  font: 700 13px var(--num);
+  font-style: normal;
+  white-space: nowrap;
+}
+.timeline b {
+  font-family: var(--serif);
+  font-size: 16px;
+}
+.timeline span {
+  color: var(--dim);
+  font-size: 14px;
+  line-height: 1.7;
+}
+.list {
+  display: grid;
+  gap: 8px;
+}
+.list > div {
+  display: grid;
+  grid-template-columns: 120px 1fr;
+  gap: 12px;
+  align-items: baseline;
+}
+.list dt {
+  color: var(--gold);
+  font-weight: 700;
+  font-size: 14px;
+  white-space: nowrap;
+}
+.list dd {
+  color: var(--ivory);
+  font-size: 15px;
+  line-height: 1.75;
+}
+.bullets {
+  display: grid;
+  gap: 6px;
+  padding-left: 18px;
+  list-style: disc;
+  color: var(--ivory);
+  font-size: 15px;
+  line-height: 1.75;
+}
+.bullets li::marker {
+  color: var(--gold);
+}
+.actions {
+  display: flex;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-top: 10px;
+}
+@media (max-width: 760px) {
+  .timeline li,
+  .list > div {
+    grid-template-columns: 1fr;
+    gap: 4px;
+  }
+}

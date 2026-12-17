@@ -15,7 +15,7 @@ from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, Query, Response
 
-from app.config import phase_at, runtime_flags
+from app.config import event_config, phase_at, runtime_flags
 from app.deps import API_PREFIX, ERROR_RESPONSES, AdminDep, require_event
 from app.domain.clock import iso, now
 from app.domain import linkcheck
@@ -23,9 +23,11 @@ from app.domain import window as window_domain
 from app.domain.settlement import split_amount
 from app.domain.snapshot import take_snapshot as take_snapshot_now
 from app.errors import conflict, forbidden, invalid, not_found
-from app.models import AuditRecord
+from app.models import AuditRecord, AwardGrantRecord
 from app.schemas import (
     AccountStatusRequest,
+    AwardGrantPatch,
+    AwardGrantRequest,
     AccountStatusResult,
     AdminLoginRequest,
     AdminSession,
@@ -34,8 +36,11 @@ from app.schemas import (
     AdminWorkPage,
     AuditPage,
     AuditRow,
+    BroadcastCopy,
     Envelope,
     EventConfigOut,
+    EventParamsOut,
+    EventParamsPatch,
     EventPatchRequest,
     EventWindowOut,
     EventWindowPatch,
@@ -789,3 +794,258 @@ def exclude_investment(
             createdAt=record.createdAt,
         )
     )
+
+
+# —— 发钞与挂牌参数（后台可改，10 秒内生效）——
+
+
+def _params_out() -> EventParamsOut:
+    from app.domain import params as params_domain
+
+    value = params_domain.current()
+    defaults = params_domain.defaults()
+    return EventParamsOut(
+        initialNotes=int(value["initialNotes"]),  # type: ignore[arg-type]
+        noteValue=event_config.note_value,
+        shareDailyLimit=int(value["shareDailyLimit"]),  # type: ignore[arg-type]
+        submitUntil=value["submitUntil"].isoformat(),  # type: ignore[union-attr]
+        overridden=params_domain.overridden(),
+        defaults={
+            name: (item.isoformat() if isinstance(item, datetime) else str(item))
+            for name, item in defaults.items()
+        },
+    )
+
+
+@router.get("/admin/params", response_model=Envelope[EventParamsOut], summary="发钞与挂牌参数")
+def read_params(admin: AdminDep, ctx: CtxDep) -> Envelope[EventParamsOut]:
+    limiter.hit("admin", account_id=admin.accountId, ip_hash=ctx.ipHash)
+    return Envelope(data=_params_out())
+
+
+@router.patch("/admin/params", response_model=Envelope[EventParamsOut], summary="改发钞参数 / 挂牌截止")
+def patch_params(
+    payload: EventParamsPatch, admin: AdminDep, ctx: CtxDep
+) -> Envelope[EventParamsOut]:
+    from app.domain import params as params_domain
+
+    limiter.hit("admin", account_id=admin.accountId, ip_hash=ctx.ipHash)
+    if payload.reset:
+        params_domain.reset()
+        _audit(ctx, admin, action="params.reset", detail="发钞参数与挂牌截止回落 env 默认")
+        return Envelope(data=_params_out())
+
+    changes: dict[str, object | None] = {}
+    if payload.initialNotes is not None:
+        changes["initialNotes"] = payload.initialNotes
+    if payload.shareDailyLimit is not None:
+        changes["shareDailyLimit"] = payload.shareDailyLimit
+    if payload.submitUntil is not None:
+        changes["submitUntil"] = payload.submitUntil
+    if not changes:
+        return Envelope(data=_params_out())
+
+    try:
+        params_domain.apply(changes)
+    except ValueError as error:
+        raise invalid(str(error)) from error
+    summary = ", ".join(
+        f"{name}={value.isoformat() if isinstance(value, datetime) else value}"
+        for name, value in changes.items()
+    )
+    _audit(ctx, admin, action="params.update", detail=summary)
+    return Envelope(data=_params_out())
+
+
+# —— 评语研报：≥8 字有效评语导出，结算后直接做《年度投资人评语研报》素材 ——
+
+
+@router.get("/admin/comments/export", summary="导出有效体验评语（CSV，评语研报素材）")
+def export_comments(
+    admin: AdminDep,
+    ctx: CtxDep,
+    includeExcluded: bool = Query(default=False, description="是否包含已被剔除的投票评语"),
+    minChars: int = Query(default=8, ge=1, le=200, description="按字数下限过滤"),
+) -> Response:
+    """《年度投资人评语研报》的原料。
+
+    每条投票都必须带 ≥8 字评语，所以评语的主体在投票记录里（不是单独评语表）；
+    默认只导有效票，被剔除的票要么没质量、要么在申诉，单独开关控制。
+    """
+    limiter.hit("admin", account_id=admin.accountId, ip_hash=ctx.ipHash)
+    works = {work.workId: work for work in store.list_works()}
+    accounts = {account.accountId: account for account in store.list_accounts()}
+    rows = [
+        inv
+        for inv in store.list_investments()
+        if (includeExcluded or inv.status == "valid")
+        and len(inv.comment.strip()) >= minChars
+    ]
+
+    buffer = io.StringIO()
+    writer = csv.writer(buffer)
+    writer.writerow(
+        ["时间", "作品编号", "作品名", "作者", "评语人", "评语", "字数", "票数", "状态"]
+    )
+    for inv in rows:
+        work = works.get(inv.workId)
+        writer.writerow(
+            [
+                inv.createdAt,
+                work.number if work else "",
+                work.title if work else inv.workId,
+                work.author if work else "",
+                accounts[inv.accountId].nickname if inv.accountId in accounts else inv.accountId,
+                inv.comment,
+                len(inv.comment.strip()),
+                inv.amount,
+                "有效" if inv.status == "valid" else "已剔除",
+            ]
+        )
+    _audit(
+        ctx,
+        admin,
+        action="comments.export",
+        detail=f"导出 {len(rows)} 条评语" + ("（含剔除）" if includeExcluded else ""),
+    )
+    filename = f"vibe-2026-comments-{iso(now())[:10]}.csv"
+    return Response(
+        content="\ufeff" + buffer.getvalue(),
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+# —— 发奖台账：名单确认与发放留痕（奖金由合作方出，站内只记账）——
+
+
+@router.get("/admin/awards", response_model=Envelope[list[AwardGrantRecord]], summary="发奖台账")
+def list_awards(
+    admin: AdminDep, ctx: CtxDep, limit: int = Query(default=200, ge=1, le=2000)
+) -> Envelope[list[AwardGrantRecord]]:
+    limiter.hit("admin", account_id=admin.accountId, ip_hash=ctx.ipHash)
+    return Envelope(data=store.list_award_grants(limit=limit))
+
+
+@router.post("/admin/awards", response_model=Envelope[AwardGrantRecord], summary="登记一条发奖")
+def create_award(
+    payload: AwardGrantRequest, admin: AdminDep, ctx: CtxDep
+) -> Envelope[AwardGrantRecord]:
+    limiter.hit("admin", account_id=admin.accountId, ip_hash=ctx.ipHash)
+    if not payload.recipient.strip():
+        raise invalid("获奖人不能为空")
+    stamp = iso(now())
+    record = AwardGrantRecord(
+        grantId=str(uuid.uuid4()),
+        award=payload.award.strip(),
+        accountId=payload.accountId,
+        recipient=payload.recipient.strip(),
+        workId=payload.workId,
+        form=payload.form,
+        credential=payload.credential,
+        status=payload.status,
+        note=payload.note,
+        createdBy=_actor_label(admin),
+        createdAt=stamp,
+        updatedAt=stamp,
+    )
+    store.add_award_grant(record)
+    _audit(
+        ctx,
+        admin,
+        action="award.create",
+        target=record.grantId,
+        detail=f"{record.award} / {record.recipient} / {record.form} / {record.status}",
+    )
+    return Envelope(data=record)
+
+
+@router.patch(
+    "/admin/awards/{grantId}",
+    response_model=Envelope[AwardGrantRecord],
+    summary="更新发放状态 / 凭证号",
+)
+def patch_award(
+    grantId: str, payload: AwardGrantPatch, admin: AdminDep, ctx: CtxDep
+) -> Envelope[AwardGrantRecord]:
+    limiter.hit("admin", account_id=admin.accountId, ip_hash=ctx.ipHash)
+    record = store.update_award_grant(
+        grantId,
+        status=payload.status,
+        credential=payload.credential,
+        note=payload.note,
+    )
+    if record is None:
+        raise not_found("发奖记录不存在")
+    _audit(
+        ctx,
+        admin,
+        action="award.update",
+        target=grantId,
+        detail=f"{record.award} / {record.recipient} → {record.status}",
+    )
+    return Envelope(data=record)
+
+
+# —— 午间播报：用当日快照口径生成一段可直接复制到群里的行情快讯 ——
+
+
+@router.get("/admin/broadcast", response_model=Envelope[BroadcastCopy], summary="生成午间播报文案")
+def broadcast(admin: AdminDep, ctx: CtxDep) -> Envelope[BroadcastCopy]:
+    """12.21–12.27 每日 12:00 播报。
+
+    口径约束：公开页面不显示具体票数与金额，所以播报只说「多少件作品在交易、
+    多少人入场、今天新增多少笔投资」，不报票数、不报金额、不报排名。
+    """
+    limiter.hit("admin", account_id=admin.accountId, ip_hash=ctx.ipHash)
+    moment = now()
+    day = iso(moment)[:10]
+    today = iso(moment)[:10]
+
+    works = [work for work in store.list_works() if work.status == "listed"]
+    investments = store.list_investments()
+    valid = [inv for inv in investments if inv.status == "valid"]
+    today_valid = [inv for inv in valid if inv.createdAt[:10] == today]
+    accounts = store.list_accounts()
+    today_new = [account for account in accounts if account.createdAt[:10] == today]
+    investors = {inv.accountId for inv in valid}
+
+    stats = {
+        "listedWorks": len(works),
+        "investors": len(investors),
+        "todayInvestments": len(today_valid),
+        "todayNewUsers": len(today_new),
+    }
+    pick = runtime_flags.pick_of_the_day.strip()
+    phase = phase_at(moment)
+
+    if phase == "before_open":
+        text = (
+            f"【Vibe 年度小赏 · {day}】距离 12/21 开盘还有时间，"
+            f"已挂牌 {stats['listedWorks']} 件作品，作品征集进行中。"
+            + (f"今日潜力股：{pick}。" if pick else "")
+        )
+    elif phase == "voting":
+        text = (
+            f"【Vibe 年度小赏 · 午间大盘 {day}】"
+            f"{stats['listedWorks']} 件作品在交易，{stats['investors']} 位投资人已入场；"
+            f"今天新增 {stats['todayInvestments']} 笔投资、"
+            f"{stats['todayNewUsers']} 位新投资人。"
+            + (f"今日潜力股：{pick}。" if pick else "")
+            + "榜单与票数收盘后揭晓，先看作品再下手。"
+        )
+    elif phase == "locked":
+        text = (
+            f"【Vibe 年度小赏 · {day}】已锁仓，停止改投；"
+            f"{stats['listedWorks']} 件作品、{stats['investors']} 位投资人进入收盘倒计时，"
+            "12/31 统一放榜。"
+        )
+    else:
+        text = (
+            f"【Vibe 年度小赏 · {day}】活动已收盘，"
+            f"共 {stats['listedWorks']} 件作品、{stats['investors']} 位投资人参与，"
+            "结果以公示页为准。"
+        )
+
+    _audit(ctx, admin, action="broadcast.generate", detail=f"{day} / {phase}")
+    return Envelope(data=BroadcastCopy(day=day, phase=phase, text=text, stats=stats))

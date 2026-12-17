@@ -8,7 +8,7 @@
 
 | 路径 | 说明 |
 | --- | --- |
-| `web/` | 前端：React 19 + Vite 8 + TS，HashRouter，页面在 `/vibe/`（`/`、`/hall`、`/flow`、`/rank`、`/me`、`/admin`） |
+| `web/` | 前端：React 19 + Vite 8 + TS，HashRouter，页面在 `/vibe/`（`/`、`/hall`、`/flow`、`/rank`、`/me`、`/rules`、`/admin`） |
 | `api/` | 后端：Python 3.11+ / FastAPI / Pydantic v2 |
 | `contracts/openapi.json` | **契约唯一生成物**：api 产出、web 消费，不要手改 |
 | `compose.yml` | 生产/测试环境一键起全栈：postgres + redis + api + web |
@@ -177,8 +177,10 @@ VIBE_CLOCK=2026-12-29T13:00:00+08:00 scripts/drill.sh   # 锁仓期：榜单隐�
 | 可疑投票 | 看命中风控信号的投票，一键剔除（票退榜、钱退回） | `GET /admin/risk`、`POST /admin/investments/{id}/exclude` |
 | 用户与封停 | 全部活动账号（来源/余额/已投票数/风控标记），一键冻结或解冻；只停继续投票、写评语、投稿，已投的票不动 | `GET /admin/users`、`POST /admin/users/{accountId}/status` |
 | 作品停牌 | 在架作品一键停牌，立刻停止注资、退出榜单与结算（票不退）；复核完恢复回榜 | `GET /admin/works?status=`、`POST /admin/works/{workId}/status` |
-| 活动开关 | 读/改交易开关、放榜、今日快讯；**改四个时间点（开盘/锁仓/截止/放榜），改完 10 秒内生效、不用重启** | `GET /admin/event`、`PATCH /admin/event`、`GET /admin/window`、`PATCH /admin/window` |
+| 活动开关 | 读/改交易开关、放榜、今日快讯；**改四个时间点（开盘/锁仓/截止/放榜）+ 发钞参数（初始张数、每日分享上限、挂牌截止），改完 10 秒内生效、不用重启** | `GET /admin/event`、`PATCH /admin/event`、`GET /admin/window`、`PATCH /admin/window`、`GET /admin/params`、`PATCH /admin/params` |
 | 结算与快照 | 结算比例预览、按奖金池下载 CSV、补打/查看每日快照 | `GET /admin/settlement`、`GET /admin/settlement/export`、`GET/POST /admin/snapshots` |
+| 发奖台账 | 登记奖项/获奖人/奖品形式/凭证号，标记已发或失败，全部落审计 | `GET /admin/awards`、`POST /admin/awards`、`PATCH /admin/awards/{id}` |
+| 播报与评语 | 一键生成午间播报文案（只报作品数与人数，不报票数金额），导出 ≥8 字体验评语做研报 | `GET /admin/broadcast`、`GET /admin/comments/export` |
 | 审计流水 | 最近 100 条写操作，可一键导出 CSV（含操作人署名） | `GET /admin/audit`、`GET /admin/audit/export` |
 
 演示地址探测做了 SSRF 防护：先解析域名，命中回环/内网/链路本地/保留段直接拒绝，再发 HEAD（被 403/405 才退 GET）。
@@ -190,7 +192,7 @@ VIBE_CLOCK=2026-12-29T13:00:00+08:00 scripts/drill.sh   # 锁仓期：榜单隐�
 | --- | --- |
 | 生产不挂 Swagger | `VIBE_ENV=prod` 时 `/docs` 与 `/openapi.json` 直接 404；临时调试设 `VIBE_DOCS=1` |
 | 每日备份 | 服务器 `/etc/cron.d/vibe-backup` 03:40 跑 `scripts/backup-db.sh`，落 `/srv/backups`，保留 7 天 |
-| 备份可信 | 脚本数 `CREATE TABLE`（应 14 张）而不是看体积——空库压缩后才 5KB，按体积判会把好备份删掉 |
+| 备份可信 | 脚本数 `CREATE TABLE`（现 17 张，门槛 10）而不是看体积——空库压缩后才 5KB，按体积判会把好备份删掉 |
 | 运营账号隔离 | `admin` 不进参与人数、不进未投余额、不进用户列表，否则一份快照的数字就整体偏一格 |
 | 前端在 http 裸 IP 可用 | `crypto.randomUUID()` 只在 https/localhost 存在，早先投票直接报 `is not a function`；已改走 `web/src/api/ids.ts` 的 `getRandomValues` 兜底 |
 | 请求头不被中间层吃掉 | `openapi-fetch` 把 `content-type` 写在 Request 自身 headers 上，自定义 fetch 若只合并 `init.headers` 会丢 header（后端收到裸 bytes 就 400）；已按 Request 克隆合并 |

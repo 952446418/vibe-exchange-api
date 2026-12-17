@@ -32,12 +32,40 @@ async function call<T>(path: string, init?: RequestInit): Promise<T> {
   return body.data;
 }
 
-type Tab = "review" | "risk" | "users" | "event" | "settle" | "audit";
+/** 导出类接口带 Authorization 头，不能直接 window.open，先取 blob 再触发下载。 */
+async function download(path: string, filename: string): Promise<void> {
+  const token = localStorage.getItem(KEY) ?? "";
+  const response = await fetch(`${API}${path}`, {
+    headers: token ? { authorization: `Bearer ${token}` } : {},
+  });
+  if (!response.ok) throw new Error(`导出失败（${response.status}）`);
+  const blob = await response.blob();
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  URL.revokeObjectURL(url);
+}
+
+type Tab =
+  | "review"
+  | "risk"
+  | "users"
+  | "event"
+  | "awards"
+  | "ops"
+  | "settle"
+  | "audit";
 const tabs: [Tab, string][] = [
   ["review", "作品审核"],
   ["risk", "可疑投票"],
   ["users", "用户与封停"],
   ["event", "活动开关"],
+  ["awards", "发奖台账"],
+  ["ops", "播报与评语"],
   ["settle", "结算与快照"],
   ["audit", "审计流水"],
 ];
@@ -129,6 +157,8 @@ export function AdminPage() {
       {tab === "risk" && <Risk />}
       {tab === "users" && <Users />}
       {tab === "event" && <EventSwitch />}
+      {tab === "awards" && <Awards />}
+      {tab === "ops" && <Ops />}
       {tab === "settle" && <Settle />}
       {tab === "audit" && <Audit />}
     </div>
@@ -679,6 +709,310 @@ function EventSwitch() {
         </button>
       </div>
       <EventWindow />
+      <GrantParams />
+    </Sect>
+  );
+}
+
+/** 发钞与挂牌参数：改完 10 秒内生效，不用重启容器。 */
+function GrantParams() {
+  const [params, setParams] = useState<{
+    initialNotes: number;
+    noteValue: number;
+    shareDailyLimit: number;
+    submitUntil: string;
+    overridden: boolean;
+  } | null>(null);
+  const [note, setNote] = useState("");
+
+  const load = useCallback(() => {
+    call<typeof params>("/admin/params")
+      .then(setParams)
+      .catch((e: Error) => setNote(e.message));
+  }, []);
+  useEffect(load, [load]);
+
+  async function patch(body: Record<string, unknown>) {
+    try {
+      const next = await call<typeof params>("/admin/params", {
+        method: "PATCH",
+        body: JSON.stringify(body),
+      });
+      setParams(next);
+      setNote("已保存，10 秒内全量生效");
+    } catch (e) {
+      setNote(e instanceof Error ? e.message : "保存失败");
+    }
+  }
+
+  if (!params) return <p className={styles.hint}>{note || "加载中…"}</p>;
+  return (
+    <>
+      <h2>发钞与挂牌</h2>
+      {note && <p className={styles.note}>{note}</p>}
+      <p className={styles.hint}>
+        每张固定 {params.noteValue} 票，不可改（历史票与结算口径已写死）；
+        张数按自然日计算，{params.overridden ? "当前有后台覆盖值" : "当前全用 env 默认值"}。
+      </p>
+      <div className={styles.row}>
+        <span>登录即领张数</span>
+        <input
+          type="number"
+          min={0}
+          max={10}
+          value={params.initialNotes}
+          onChange={(e) => setParams({ ...params, initialNotes: Number(e.target.value) })}
+        />
+        <button className="btn" onClick={() => void patch({ initialNotes: params.initialNotes })}>
+          保存
+        </button>
+      </div>
+      <div className={styles.row}>
+        <span>每日分享奖励上限</span>
+        <input
+          type="number"
+          min={0}
+          max={10}
+          value={params.shareDailyLimit}
+          onChange={(e) => setParams({ ...params, shareDailyLimit: Number(e.target.value) })}
+        />
+        <button
+          className="btn"
+          onClick={() => void patch({ shareDailyLimit: params.shareDailyLimit })}
+        >
+          保存
+        </button>
+      </div>
+      <div className={styles.row}>
+        <span>作品挂牌截止</span>
+        <input
+          type="datetime-local"
+          value={params.submitUntil.slice(0, 16)}
+          onChange={(e) =>
+            setParams({
+              ...params,
+              submitUntil: e.target.value ? `${e.target.value}:00+08:00` : params.submitUntil,
+            })
+          }
+        />
+        <button className="btn" onClick={() => void patch({ submitUntil: params.submitUntil })}>
+          保存
+        </button>
+      </div>
+      <div className={styles.row}>
+        <span>全部回落 env 默认值</span>
+        <button className="btn alt" onClick={() => void patch({ reset: true })}>
+          恢复默认
+        </button>
+      </div>
+    </>
+  );
+}
+
+type Grant = {
+  grantId: string;
+  award: string;
+  recipient: string;
+  form: string;
+  credential?: string | null;
+  status: string;
+  note?: string | null;
+  createdBy?: string | null;
+  createdAt: string;
+};
+
+const FORM_LABEL: Record<string, string> = {
+  token_pack: "算力包直充",
+  voucher: "兑换码",
+  cash: "现金/转账",
+  trophy: "实物奖杯",
+  other: "其他",
+};
+const GRANT_STATUS: Record<string, string> = {
+  pending: "待发",
+  sent: "已发",
+  failed: "失败",
+};
+
+/** 发奖台账：奖金由合作方出，站内只记「谁得了什么、怎么发的、凭证号」。 */
+function Awards() {
+  const ledger = useLoad<Grant[]>("/admin/awards");
+  const [award, setAward] = useState("2026 年度 Vibe 王 Top 1");
+  const [recipient, setRecipient] = useState("");
+  const [form, setForm] = useState("token_pack");
+  const [credential, setCredential] = useState("");
+  const [note, setNote] = useState("");
+
+  async function create() {
+    if (!recipient.trim()) return setNote("先填获奖人");
+    try {
+      await call("/admin/awards", {
+        method: "POST",
+        body: JSON.stringify({ award, recipient, form, credential: credential || null }),
+      });
+      setRecipient("");
+      setCredential("");
+      setNote("已登记");
+      ledger.reload();
+    } catch (e) {
+      setNote(e instanceof Error ? e.message : "登记失败");
+    }
+  }
+
+  async function update(grantId: string, body: Record<string, unknown>) {
+    try {
+      await call(`/admin/awards/${grantId}`, { method: "PATCH", body: JSON.stringify(body) });
+      ledger.reload();
+    } catch (e) {
+      setNote(e instanceof Error ? e.message : "更新失败");
+    }
+  }
+
+  if (ledger.error) return <Sect error={ledger.error} onRetry={ledger.reload} />;
+  if (!ledger.data) return <p className={styles.hint}>加载中…</p>;
+  return (
+    <Sect>
+      <h2>登记发奖</h2>
+      {note && <p className={styles.note}>{note}</p>}
+      <div className={styles.row}>
+        <input value={award} onChange={(e) => setAward(e.target.value)} placeholder="奖项名" />
+        <input
+          value={recipient}
+          onChange={(e) => setRecipient(e.target.value)}
+          placeholder="获奖人 / 作品署名"
+        />
+        <select value={form} onChange={(e) => setForm(e.target.value)}>
+          {Object.entries(FORM_LABEL).map(([value, label]) => (
+            <option key={value} value={value}>
+              {label}
+            </option>
+          ))}
+        </select>
+        <input
+          value={credential}
+          onChange={(e) => setCredential(e.target.value)}
+          placeholder="兑换码 / 流水号 / 物流单号"
+        />
+        <button className="btn" onClick={() => void create()}>
+          登记
+        </button>
+      </div>
+
+      <h2>发放记录（{ledger.data.length}）</h2>
+      {!ledger.data.length && <p className={styles.hint}>还没有记录。放榜后在这里逐条登记。</p>}
+      <ul className={styles.list}>
+        {ledger.data.map((grant) => (
+          <li key={grant.grantId}>
+            <div>
+              <b>{grant.award}</b>
+              <p className={styles.hint}>
+                {grant.recipient} · {FORM_LABEL[grant.form] ?? grant.form}
+                {grant.credential ? ` · ${grant.credential}` : ""}
+                {grant.createdBy ? ` · 经办 ${grant.createdBy}` : ""}
+              </p>
+            </div>
+            <div className={styles.row}>
+              <span className={styles.note}>{GRANT_STATUS[grant.status] ?? grant.status}</span>
+              {grant.status !== "sent" && (
+                <button className="btn" onClick={() => void update(grant.grantId, { status: "sent" })}>
+                  标记已发
+                </button>
+              )}
+              {grant.status === "sent" && (
+                <button
+                  className="btn alt"
+                  onClick={() => void update(grant.grantId, { status: "failed" })}
+                >
+                  标记失败
+                </button>
+              )}
+            </div>
+          </li>
+        ))}
+      </ul>
+    </Sect>
+  );
+}
+
+/** 播报与评语：午间快讯一键生成，评语一键导出做研报。 */
+function Ops() {
+  const [text, setText] = useState("");
+  const [stats, setStats] = useState<Record<string, number> | null>(null);
+  const [note, setNote] = useState("");
+  const [includeExcluded, setIncludeExcluded] = useState(false);
+
+  async function generate() {
+    try {
+      const data = await call<{ day: string; text: string; stats: Record<string, number> }>(
+        "/admin/broadcast",
+      );
+      setText(data.text);
+      setStats(data.stats);
+      setNote("");
+    } catch (e) {
+      setNote(e instanceof Error ? e.message : "生成失败");
+    }
+  }
+
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(text);
+      setNote("已复制，可直接发群");
+    } catch {
+      setNote("复制失败，请手动选中");
+    }
+  }
+
+  return (
+    <Sect>
+      <h2>午间播报</h2>
+      {note && <p className={styles.note}>{note}</p>}
+      <p className={styles.hint}>
+        口径：只说作品数与入场人数，不报票数、不报金额、不报排名，收盘统一揭晓。
+      </p>
+      <div className={styles.row}>
+        <button className="btn" onClick={() => void generate()}>
+          生成今日文案
+        </button>
+        {text && (
+          <button className="btn alt" onClick={() => void copy()}>
+            复制
+          </button>
+        )}
+      </div>
+      {text && <textarea readOnly value={text} rows={4} />}
+      {stats && (
+        <p className={styles.hint}>
+          在架 {stats.listedWorks} 件 · 投资人 {stats.investors} 位 · 今日投资{" "}
+          {stats.todayInvestments} 笔 · 今日新增 {stats.todayNewUsers} 人
+        </p>
+      )}
+
+      <h2>评语研报导出</h2>
+      <p className={styles.hint}>
+        每条投票都带 ≥8 字体验评语，导出后可直接做《年度投资人评语研报》。
+      </p>
+      <div className={styles.row}>
+        <label>
+          <input
+            type="checkbox"
+            checked={includeExcluded}
+            onChange={(e) => setIncludeExcluded(e.target.checked)}
+          />{" "}
+          含已剔除的投票
+        </label>
+        <button
+          className="btn"
+          onClick={() =>
+            void download(
+              `/admin/comments/export?includeExcluded=${includeExcluded}`,
+              `vibe-2026-comments-${new Date().toISOString().slice(0, 10)}.csv`,
+            ).catch((e: Error) => setNote(e.message))
+          }
+        >
+          导出评语 CSV
+        </button>
+      </div>
     </Sect>
   );
 }

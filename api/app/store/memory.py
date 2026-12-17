@@ -13,8 +13,10 @@ from app.domain.clock import iso, now
 from app.models import (
     AccountRecord,
     AuditRecord,
+    AwardGrantRecord,
     FeedRecord,
     InvestmentRecord,
+    LedgerRecord,
     ReviewRecord,
     ShareClaimRecord,
     ShareIntentRecord,
@@ -36,6 +38,13 @@ categories: list[str] = [
 ]
 
 from app.store.seed import SEED_WORKS
+
+
+def _initial_balance() -> int:
+    """新用户初始额度：张数可在后台调，每张固定 100 元。"""
+    from app.domain.params import initial_notes  # 延迟 import，避免 store ←→ domain 循环
+
+    return initial_notes() * event_config.note_value
 
 
 class Store:
@@ -60,6 +69,9 @@ class Store:
         # 运行期可改配置（活动时间窗等），键 → 字符串值
         self.settings: dict[str, str] = {}
         self.user_events: list[UserEventRecord] = []
+        # 余额流水与发奖台账
+        self.ledger: list[LedgerRecord] = []
+        self.award_grants: list[AwardGrantRecord] = []
         self.idempotency: dict[str, object] = {}
         # 日期 → 当日 12:00 快照（内存实现只用于演示，重启即丢）
         self.rank_snapshots: dict[str, dict] = {}
@@ -104,7 +116,7 @@ class Store:
                 accountId=account_id,
                 nickname=nickname or f"投资人{account_id[-4:]}",
                 avatarUrl=avatar_url,
-                balance=event_config.initial_notes * event_config.note_value,
+                balance=_initial_balance(),
                 reallocationsUsed=0,
                 createdAt=iso(now()),
                 deviceId=device_id,
@@ -115,6 +127,14 @@ class Store:
             self.accounts[account_id] = record
             if device_id:
                 self.devices.setdefault(device_id, set()).add(account_id)
+            if record.balance:
+                self.add_ledger(
+                    account_id,
+                    "grant.initial",
+                    record.balance,
+                    record.balance,
+                    memo=f"登录即领 {record.balance // event_config.note_value} 张百元大钞",
+                )
         else:
             if nickname and record.nickname != nickname:
                 record.nickname = nickname
@@ -201,10 +221,19 @@ class Store:
         if keep_uid == drop_uid or drop_uid not in self.accounts:
             return keep
 
-        grant = event_config.initial_notes * event_config.note_value
+        grant = _initial_balance()
         duplicate_grant = grant if (keep.initialGranted and drop.initialGranted) else 0
 
+        before = keep.balance
         keep.balance = max(0, keep.balance + drop.balance - duplicate_grant)
+        if drop.balance and keep.balance != before:
+            self.add_ledger(
+                keep_uid,
+                "merge",
+                keep.balance - before,
+                keep.balance,
+                memo=f"合并账号余额（扣除重复初始额度 {duplicate_grant} 元）",
+            )
         keep.reallocationsUsed = max(keep.reallocationsUsed, drop.reallocationsUsed)
         keep.riskFlags = sorted(set(keep.riskFlags) | set(drop.riskFlags))
         if drop.status == "frozen":
@@ -281,6 +310,68 @@ class Store:
             "sharesClaimed": sum(1 for row in self.share_claims if row.accountId == uid),
             "worksSubmitted": sum(1 for work in self.works.values() if work.authorId == uid),
         }
+
+    # —— 余额流水 ——
+
+    def add_ledger(
+        self,
+        uid: str,
+        kind: str,
+        delta: int,
+        balance_after: int,
+        *,
+        work_id: str | None = None,
+        memo: str | None = None,
+    ) -> LedgerRecord:
+        record = LedgerRecord(
+            ledgerId=str(uuid.uuid4()),
+            uid=uid,
+            kind=kind,
+            delta=delta,
+            balanceAfter=balance_after,
+            workId=work_id,
+            memo=memo,
+            createdAt=iso(now()),
+        )
+        self.ledger.insert(0, record)
+        if len(self.ledger) > 50000:
+            del self.ledger[50000:]
+        return record
+
+    def list_ledger(self, uid: str, limit: int = 50) -> list[LedgerRecord]:
+        return [row for row in self.ledger if row.uid == uid][:limit]
+
+    # —— 发奖台账 ——
+
+    def add_award_grant(self, record: AwardGrantRecord) -> AwardGrantRecord:
+        self.award_grants.insert(0, record)
+        return record
+
+    def list_award_grants(self, *, limit: int = 100) -> list[AwardGrantRecord]:
+        return self.award_grants[:limit]
+
+    def get_award_grant(self, grant_id: str) -> AwardGrantRecord | None:
+        return next((row for row in self.award_grants if row.grantId == grant_id), None)
+
+    def update_award_grant(
+        self,
+        grant_id: str,
+        *,
+        status: str | None = None,
+        credential: str | None = None,
+        note: str | None = None,
+    ) -> AwardGrantRecord | None:
+        record = self.get_award_grant(grant_id)
+        if record is None:
+            return None
+        if status is not None:
+            record.status = status
+        if credential is not None:
+            record.credential = credential
+        if note is not None:
+            record.note = note
+        record.updatedAt = iso(now())
+        return record
 
     # —— 审计 ——
 
@@ -547,6 +638,14 @@ class Store:
             held = self.holding(record.accountId, record.workId)
             self.set_holding(record.accountId, record.workId, max(0, held - record.amount))
             balance = self.add_balance(record.accountId, record.amount)
+            self.add_ledger(
+                record.accountId,
+                "refund.exclude",
+                record.amount,
+                balance,
+                work_id=record.workId,
+                memo=f"投票被人工剔除退回：{reason}",
+            )
             return record, balance
         return record, self.accounts[record.accountId].balance
 

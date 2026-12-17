@@ -19,6 +19,7 @@ from app.schemas import (
     EditWorkRequest,
     EditWorkResult,
     Envelope,
+    MyWork,
     SubmitWorkRequest,
     Work,
     WorkPage,
@@ -84,6 +85,11 @@ def create_work(
     if isinstance(cached, CreateWorkResult):
         return Envelope(data=cached)
 
+    from app.domain import params
+
+    if now() > params.submit_until():
+        raise conflict("本期作品挂牌已截止，等下一期开放", "WORK_WINDOW_CLOSED")
+
     title = payload.title.strip()
     if len(title) < 2:
         raise invalid("作品名太短")
@@ -126,6 +132,36 @@ def create_work(
     if key:
         store.idem_set(key, result)
     return Envelope(data=result)
+
+
+@router.get("/me/works", response_model=Envelope[list[MyWork]], summary="我的作品（含审核状态）")
+def my_works(account: AccountDep) -> Envelope[list[MyWork]]:
+    rows = [work for work in store.list_works() if work.authorId == account.accountId]
+    rows.sort(key=lambda work: work.createdAt, reverse=True)
+    return Envelope(
+        data=[
+            MyWork(
+                workId=work.workId,
+                number=work.number,
+                title=work.title,
+                category=work.category,
+                status=public_status(work.status),
+                reviewStatus=work.status,
+                rejectReason=work.rejectReason,
+                haltedReason=work.haltedReason,
+                investors=len(
+                    {
+                        inv.accountId
+                        for inv in store.list_investments(work_id=work.workId)
+                        if inv.status == "valid"
+                    }
+                ),
+                createdAt=work.createdAt,
+                coverUrl=work.coverUrl,
+            )
+            for work in rows
+        ]
+    )
 
 
 @router.get("/works/random", response_model=Envelope[Work], summary="盲盒打新")
@@ -185,7 +221,17 @@ def edit_work(
         record.tokenPay = payload.tokenPay
 
     # 内容改动后回到待审，防止过审后偷换演示地址
+    # 注意：SQL 存储返回的是快照，改字段必须走 put_work 落库（内存实现同一个对象也一样安全）
     record.status = "pending"
+    record.rejectReason = None
+    record.haltedReason = None
+    store.put_work(record)
+    store.add_event(
+        account.accountId,
+        "work.edit",
+        payload={"workId": record.workId, "number": record.number},
+        ctx=ctx,
+    )
     return Envelope(data=EditWorkResult(workId=record.workId, status=public_status(record.status)))
 
 

@@ -4,10 +4,13 @@ from __future__ import annotations
 
 import uuid
 
-from fastapi import APIRouter, Depends
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, Query
 
 from app.config import event_config
 from app.deps import API_PREFIX, ERROR_RESPONSES, AccountDep, IdempotencyDep, require_event
+from app.domain import autofuse
 from app.domain.rules import (
     InvestContext,
     ReallocateContext,
@@ -18,7 +21,15 @@ from app.domain.rules import (
 from app.domain.clock import iso, now
 from app.errors import forbidden, invalid, not_found
 from app.models import AuditRecord
-from app.schemas import Envelope, InvestRequest, InvestResult, ReallocateRequest, Wallet
+from app.schemas import (
+    Envelope,
+    InvestRequest,
+    InvestResult,
+    LedgerEntry,
+    ReallocateRequest,
+    Wallet,
+    WalletLedger,
+)
 from app.security.context import CtxDep
 from app.security.ratelimit import limiter
 from app.security.risk import assess_invest
@@ -93,6 +104,14 @@ def invest(
     )
 
     balance = store.add_balance(account.accountId, -amount)
+    store.add_ledger(
+        account.accountId,
+        "vote",
+        -amount,
+        balance,
+        work_id=workId,
+        memo=f"投资 {record.number} {record.title}",
+    )
     flags = assess_invest(
         account=account,
         work_id=workId,
@@ -129,6 +148,24 @@ def invest(
             )
         )
         store.add_flags(account.accountId, flags)
+    # 投完这一票顺手判一下这件作品是否已经异常到该自动停牌
+    halted = autofuse.apply(workId, store)
+    if halted:
+        store.add_audit(
+            AuditRecord(
+                auditId=str(uuid.uuid4()),
+                action="work.autohalt",
+                actorId="system",
+                target=workId,
+                outcome="ok",
+                detail=halted,
+                ipHash=ctx.ipHash,
+                deviceId=ctx.deviceId,
+                userAgent=ctx.userAgent,
+                requestId=ctx.requestId,
+                createdAt=iso(now()),
+            )
+        )
     _ = investment
     store.add_event(
         account.accountId,
@@ -151,6 +188,51 @@ def invest(
 @router.get("/wallet", response_model=Envelope[Wallet], summary="活动钱包")
 def wallet(account: AccountDep) -> Envelope[Wallet]:
     return Envelope(data=_wallet(account.accountId, account.balance, account.reallocationsUsed))
+
+
+LEDGER_LABELS = {
+    "grant.initial": "登录即领",
+    "grant.share": "分享奖励",
+    "vote": "投资投票",
+    "reallocate.out": "改投撤出",
+    "reallocate.in": "改投转入",
+    "reallocate.refund": "改投回余额",
+    "refund.exclude": "异常票退回",
+    "merge": "账号合并",
+    "adjust": "人工调整",
+}
+
+
+@router.get("/wallet/ledger", response_model=Envelope[WalletLedger], summary="百元大钞流水")
+def wallet_ledger(
+    account: AccountDep,
+    limit: Annotated[int, Query(ge=1, le=200, description="条数")] = 50,
+) -> Envelope[WalletLedger]:
+    from app.config import phase_at
+
+    phase = phase_at(now())
+    rows = store.list_ledger(account.accountId, limit=limit)
+    expired = phase == "closed" and account.balance > 0
+    return Envelope(
+        data=WalletLedger(
+            balance=account.balance,
+            expired=expired,
+            expiredAmount=account.balance if expired else 0,
+            items=[
+                LedgerEntry(
+                    ledgerId=row.ledgerId,
+                    kind=row.kind,
+                    label=LEDGER_LABELS.get(row.kind, row.kind),
+                    delta=row.delta,
+                    balanceAfter=row.balanceAfter,
+                    workId=row.workId,
+                    memo=row.memo,
+                    createdAt=row.createdAt,
+                )
+                for row in rows
+            ],
+        )
+    )
 
 
 @router.post(
@@ -201,6 +283,35 @@ def reallocate(
     else:
         balance = store.add_balance(account.accountId, amount)
     used = store.bump_reallocations(account.accountId)
+
+    from_work = store.get_work(from_work_id)
+    from_label = f"{from_work.number} {from_work.title}" if from_work else from_work_id
+    if to_work_id:
+        store.add_ledger(
+            account.accountId,
+            "reallocate.out",
+            -amount,
+            balance,
+            work_id=from_work_id,
+            memo=f"改投撤出 {from_label}",
+        )
+        store.add_ledger(
+            account.accountId,
+            "reallocate.in",
+            amount,
+            balance,
+            work_id=to_work_id,
+            memo=f"改投转入 {to_work.number} {to_work.title}",
+        )
+    else:
+        store.add_ledger(
+            account.accountId,
+            "reallocate.refund",
+            amount,
+            balance,
+            work_id=from_work_id,
+            memo=f"改投回余额：撤出 {from_label}",
+        )
 
     result = _wallet(account.accountId, balance, used)
     if key:

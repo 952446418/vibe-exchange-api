@@ -209,6 +209,24 @@ class Wallet(BaseModel):
     holdings: list[Holding] = Field(default_factory=list)
 
 
+class LedgerEntry(BaseModel):
+    ledgerId: str
+    kind: str
+    label: str = Field(description="中文流水类型")
+    delta: int = Field(description="正数入账、负数出账，单位元")
+    balanceAfter: int
+    workId: str | None = None
+    memo: str | None = None
+    createdAt: str
+
+
+class WalletLedger(BaseModel):
+    balance: int
+    expired: bool = Field(default=False, description="已收盘，未投出的余额作废")
+    expiredAmount: int = 0
+    items: list[LedgerEntry] = Field(default_factory=list)
+
+
 class ReallocateRequest(BaseModel):
     fromWorkId: str = ""
     toWorkId: str | None = None
@@ -448,6 +466,22 @@ class InvestorReport(BaseModel):
     link: str
 
 
+class MyWork(BaseModel):
+    """我的作品：含审核状态与驳回原因，仅本人可见。"""
+
+    workId: str
+    number: str
+    title: str
+    category: str
+    status: PublicWorkStatus
+    reviewStatus: str = Field(description="后台原始状态：pending/listed/rejected/halted")
+    rejectReason: str | None = None
+    haltedReason: str | None = None
+    investors: int = 0
+    createdAt: str
+    coverUrl: str | None = None
+
+
 class WorkReport(BaseModel):
     workId: str
     number: str
@@ -595,6 +629,41 @@ class EventWindowPatch(BaseModel):
     reset: bool = Field(default=False, description="为 true 时清掉全部覆盖，四个点全部回落到 env 默认")
 
 
+class EventParamsOut(BaseModel):
+    """发钞与挂牌参数：env 默认 + 后台覆盖后的实际值。"""
+
+    initialNotes: int = Field(description="新用户登录即领张数")
+    noteValue: int = Field(description="每张票数，活动期固定不可改")
+    shareDailyLimit: int = Field(description="每日分享奖励上限（张）")
+    submitUntil: str = Field(description="作品挂牌截止时间")
+    overridden: bool = Field(description="是否有后台覆盖")
+    defaults: dict[str, str] = Field(description="env 默认值，便于一键回滚对比")
+
+
+class EventParamsPatch(BaseModel):
+    initialNotes: int | None = Field(default=None, ge=0, le=10)
+    shareDailyLimit: int | None = Field(default=None, ge=0, le=10)
+    submitUntil: datetime | None = None
+    reset: bool = Field(default=False, description="为 true 时清掉全部覆盖，回落到 env 默认")
+
+
+class AwardGrantRequest(BaseModel):
+    award: str = Field(description="奖项名，如「2026 年度 Vibe 王 Top 1」")
+    recipient: str = Field(description="获奖人/作品署名")
+    accountId: str | None = None
+    workId: str | None = None
+    form: Literal["token_pack", "voucher", "cash", "trophy", "other"] = "token_pack"
+    credential: str | None = Field(default=None, description="兑换码 / 转账流水号 / 物流单号")
+    status: Literal["pending", "sent", "failed"] = "pending"
+    note: str | None = None
+
+
+class AwardGrantPatch(BaseModel):
+    status: Literal["pending", "sent", "failed"] | None = None
+    credential: str | None = None
+    note: str | None = None
+
+
 class EventConfigOut(BaseModel):
     tradingEnabled: bool
     awardsPublished: bool
@@ -608,3 +677,12 @@ class Health(BaseModel):
     eventId: str
     phase: Phase
     version: str
+
+
+class BroadcastCopy(BaseModel):
+    """午间播报文案：运营直接复制到群里的那段话。"""
+
+    day: str
+    phase: Phase
+    text: str
+    stats: dict[str, int]

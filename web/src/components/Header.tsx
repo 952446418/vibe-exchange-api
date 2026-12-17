@@ -54,6 +54,9 @@ export function Header() {
           <NavLink viewTransition to="/me" className={active}>
             我的投资
           </NavLink>
+          <NavLink viewTransition to="/rules" className={active}>
+            活动规则
+          </NavLink>
         </nav>
         <div className="right">
           <button

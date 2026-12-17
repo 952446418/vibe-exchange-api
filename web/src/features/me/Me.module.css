@@ -155,3 +155,114 @@
     padding-top: 10px;
   }
 }
+
+/* —— 我的作品 —— */
+.works ul {
+  display: grid;
+  gap: 10px;
+  margin-top: 12px;
+}
+.works li {
+  display: grid;
+  gap: 6px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: #031d16a8;
+}
+.works .row {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.works b {
+  font-family: var(--serif);
+  font-size: 17px;
+}
+.works em {
+  color: var(--dim);
+  font: 700 12px var(--num);
+  margin-right: 8px;
+}
+.tag {
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  font: 700 12px var(--num);
+  color: var(--gold);
+  white-space: nowrap;
+}
+.tag.rejected {
+  color: #ffb4a2;
+  border-color: #ffb4a280;
+}
+.tag.paused {
+  color: #ffd479;
+  border-color: #ffd47980;
+}
+.tag.listed {
+  color: #8ee6b0;
+  border-color: #8ee6b080;
+}
+.works small {
+  color: var(--dim);
+  font-size: 13px;
+}
+.workForm {
+  display: grid;
+  gap: 8px;
+  margin-top: 8px;
+}
+.workForm input,
+.workForm textarea {
+  width: 100%;
+  padding: 8px 10px;
+  background: #021712;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  color: inherit;
+  font: inherit;
+  font-size: 14px;
+}
+.workForm textarea {
+  min-height: 84px;
+  resize: vertical;
+}
+
+/* —— 钱包流水 —— */
+.ledger ul {
+  display: grid;
+  gap: 6px;
+  margin-top: 12px;
+  max-height: 420px;
+  overflow: auto;
+}
+.ledger li {
+  display: grid;
+  grid-template-columns: 1fr auto auto;
+  gap: 12px;
+  align-items: baseline;
+  padding: 9px 12px;
+  border-bottom: 1px dashed #ffffff14;
+  font-size: 14px;
+}
+.ledger li b {
+  font: 700 15px var(--num);
+  white-space: nowrap;
+}
+.ledger li span {
+  color: var(--dim);
+  font: 700 12px var(--num);
+  white-space: nowrap;
+}
+.ledger .plus {
+  color: #8ee6b0;
+}
+.ledger .minus {
+  color: #ffb4a2;
+}
+.ledger .empty {
+  color: var(--dim);
+}

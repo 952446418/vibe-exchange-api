@@ -158,3 +158,33 @@ class ShareIntentRecord(BaseModel):
     createdAt: str
     expiresAt: str
     usedAt: str | None = None
+
+
+class LedgerRecord(BaseModel):
+    """钱包流水一条：谁、什么类型、动了多少、动完余额、关联作品。"""
+
+    ledgerId: str
+    uid: str
+    kind: str
+    delta: int
+    balanceAfter: int
+    workId: str | None = None
+    memo: str | None = None
+    createdAt: str
+
+
+class AwardGrantRecord(BaseModel):
+    """发奖台账一条。"""
+
+    grantId: str
+    award: str
+    accountId: str | None = None
+    recipient: str
+    workId: str | None = None
+    form: str = "token_pack"
+    credential: str | None = None
+    status: str = "pending"
+    note: str | None = None
+    createdBy: str | None = None
+    createdAt: str
+    updatedAt: str
