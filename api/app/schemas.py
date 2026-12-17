@@ -1,0 +1,374 @@
+"""接口出入参模型。这里是前端类型的唯一来源：FastAPI 会据此生成 /openapi.json。
+
+约定：
+- 所有成功响应包一层 { "data": ... }（Envelope）
+- 所有错误响应 { "error": { "code", "message" } }
+- 公开接口不返回票数、金额、驳回原因；这些只在后台接口出现
+"""
+
+from __future__ import annotations
+
+from typing import Generic, Literal, TypeVar
+
+from pydantic import BaseModel, Field
+
+from app.trace import current_request_id
+
+T = TypeVar("T")
+
+WorkStatus = Literal["pending", "listed", "rejected", "halted"]
+# 公开视图只暴露这三种：halted/rejected 对外统一说成 paused（停牌复核中），
+# 既不吐驳回原因，也和前端 Work.tsx 里已有的 "paused" 分支对上。
+PublicWorkStatus = Literal["pending", "listed", "paused"]
+Phase = Literal["before_open", "voting", "locked", "closed"]
+
+
+class Envelope(BaseModel, Generic[T]):
+    data: T
+    # 前端契约要求每条成功响应都带，用来串联日志
+    requestId: str = Field(default_factory=current_request_id)
+
+
+class ErrorDetail(BaseModel):
+    code: str
+    message: str
+
+
+class ErrorEnvelope(BaseModel):
+    error: ErrorDetail
+
+
+# —— 作品 ——
+
+
+class Work(BaseModel):
+    workId: str
+    number: str
+    title: str
+    description: str = ""
+    category: str
+    coverUrl: str | None = None
+    demoUrl: str
+    videoUrl: str | None = None
+    tokenPay: bool = False
+    author: str
+    authorId: str
+    avatarUrl: str | None = None
+    status: PublicWorkStatus
+    createdAt: str | None = None
+
+
+class WorkAdmin(Work):
+    rejectReason: str | None = None
+    haltedReason: str | None = None
+
+
+class WorkPage(BaseModel):
+    items: list[Work]
+    total: int
+    nextCursor: str | None = None
+
+
+class CreateWorkResult(BaseModel):
+    workId: str
+    number: str
+    status: PublicWorkStatus
+
+
+class EditWorkResult(BaseModel):
+    workId: str
+    status: PublicWorkStatus
+
+
+class SubmitWorkRequest(BaseModel):
+    title: str = ""
+    description: str = ""
+    category: str = "其他"
+    coverUrl: str | None = None
+    demoUrl: str = ""
+    videoUrl: str | None = None
+    tokenPay: bool = False
+
+
+class EditWorkRequest(BaseModel):
+    title: str | None = None
+    description: str | None = None
+    category: str | None = None
+    coverUrl: str | None = None
+    demoUrl: str | None = None
+    videoUrl: str | None = None
+    tokenPay: bool | None = None
+
+
+# —— 行情 ——
+
+
+class Market(BaseModel):
+    listed: int
+    headline: str
+    asOf: str
+    categories: list[str]
+    phase: Phase
+
+
+class FeedItem(BaseModel):
+    workId: str
+    title: str
+    number: str
+    nickname: str
+    avatarUrl: str | None = None
+    createdAt: str
+
+
+class Feed(BaseModel):
+    items: list[FeedItem]
+
+
+class RankedRow(BaseModel):
+    rank: int
+    workId: str
+    number: str
+    title: str
+    # 下面三个是后端自用的附加信息，公开页不显示票数与金额
+    category: str | None = None
+    author: str | None = None
+    votes: int | None = None
+
+
+class InvestorRow(BaseModel):
+    rank: int
+    nickname: str
+    avatarUrl: str | None = None
+    # 前端列叫 score；活动规则里没有「眼光分」，暂用它表示已支持作品数
+    score: int
+    accountId: str | None = None
+    investedWorks: int | None = None
+    balance: int | None = None
+
+
+class ReviewRow(BaseModel):
+    reviewId: str
+    workId: str
+    title: str
+    number: str
+    nickname: str
+    avatarUrl: str | None = None
+    comment: str
+    createdAt: str
+
+
+class RankingReview(BaseModel):
+    """榜单里的评语区，只带展示字段，不带审核状态。"""
+
+    workId: str
+    title: str
+    number: str
+    nickname: str
+    avatarUrl: str | None = None
+    comment: str
+    createdAt: str
+
+
+class Rankings(BaseModel):
+    asOf: str
+    items: list[RankedRow]
+    investors: list[InvestorRow]
+    reviews: list[RankingReview]
+    # 隐藏排名期间为 true，此时 items 恒为空，便于前端和排查
+    hidden: bool | None = None
+    board: str | None = None
+
+
+# —— 投票 / 钱包 ——
+
+
+class Holding(BaseModel):
+    workId: str
+    amount: int
+
+
+class InvestRequest(BaseModel):
+    amount: float | None = None
+    comment: str = ""
+
+
+class InvestResult(BaseModel):
+    balance: int
+    investedWorks: int
+    diversified: bool
+    reallocationsUsed: int
+    state: Literal["accepted"] = "accepted"
+
+
+class Wallet(BaseModel):
+    balance: int
+    investedWorks: int
+    reallocationsUsed: int
+    reallocationLimit: int
+    holdings: list[Holding] = Field(default_factory=list)
+
+
+class ReallocateRequest(BaseModel):
+    fromWorkId: str = ""
+    toWorkId: str | None = None
+    amount: float | None = None
+
+
+class CommentRequest(BaseModel):
+    comment: str = ""
+
+
+class ReviewCreated(BaseModel):
+    reviewId: str
+    status: Literal["published", "hidden"]
+
+
+class ShareClaimResult(BaseModel):
+    granted: int
+    todayGranted: int
+    dailyLimit: int
+    balance: int
+
+
+class UploadRequest(BaseModel):
+    # 前端传 base64：{ data, type: "image" | "video" }
+    data: str = ""
+    type: str = "image"
+
+
+class UploadResult(BaseModel):
+    url: str
+
+
+# —— 会话 ——
+
+
+class Session(BaseModel):
+    token: str
+    userId: str
+    nickname: str
+    balance: int
+
+
+# —— 收盘 ——
+
+
+class CreatorAward(BaseModel):
+    workId: str
+    rank: int
+    votes: int
+    # 占总奖金池比例
+    share: float
+
+
+class InvestorHit(BaseModel):
+    rank: int
+    workId: str
+    amount: int
+    subShare: float
+
+
+class InvestorAward(BaseModel):
+    accountId: str
+    share: float
+    hits: list[InvestorHit] = Field(default_factory=list)
+
+
+class SettlementRanked(BaseModel):
+    rank: int
+    workId: str
+    votes: int
+
+
+class Settlement(BaseModel):
+    ranked: list[SettlementRanked] = Field(default_factory=list)
+    creators: list[CreatorAward] = Field(default_factory=list)
+    investors: list[InvestorAward] = Field(default_factory=list)
+    # 校验用：应等于 0.7
+    creatorTotal: float = 0.0
+    # 校验用：应等于 0.3（Top5 无人持有时为 0，剩余部分按合作方口径处理）
+    investorTotal: float = 0.0
+
+
+class AwardWork(BaseModel):
+    workId: str
+    title: str
+    number: str
+
+
+class AwardItem(BaseModel):
+    """放榜后前端直接渲染的一行：奖项名 + 获奖人 + 作品 + 说明。"""
+
+    prize: str
+    nickname: str
+    work: AwardWork | None = None
+    detail: str | None = None
+
+
+class Awards(BaseModel):
+    published: bool
+    items: list[AwardItem]
+
+
+class InvestorReport(BaseModel):
+    investedWorks: int
+    inviteCode: str
+    link: str
+
+
+class WorkReport(BaseModel):
+    workId: str
+    number: str
+    title: str
+    investors: int
+    # 我在这件作品上的投票笔数（不含票数）
+    mine: int
+
+
+# —— 后台 ——
+
+
+class AdminReviewQueue(BaseModel):
+    works: list[WorkAdmin] = Field(default_factory=list)
+    reviews: list[ReviewRow] = Field(default_factory=list)
+
+
+class WorkDecisionRequest(BaseModel):
+    approve: bool = False
+    reason: str | None = None
+
+
+class WorkDecisionResult(BaseModel):
+    workId: str
+    status: WorkStatus
+
+
+class ModerationRequest(BaseModel):
+    action: Literal["hide", "restore"] = "hide"
+
+
+class ModerationResult(BaseModel):
+    reviewId: str
+    status: Literal["published", "hidden"]
+
+
+class EventPatchRequest(BaseModel):
+    tradingEnabled: bool | None = None
+    awardsPublished: bool | None = None
+    headline: str | None = None
+    pickOfTheDay: str | None = None
+
+
+class EventConfigOut(BaseModel):
+    tradingEnabled: bool
+    awardsPublished: bool
+    headline: str
+    pickOfTheDay: str
+    phase: Phase
+
+
+class Health(BaseModel):
+    ok: bool
+    eventId: str
+    phase: Phase
+    version: str

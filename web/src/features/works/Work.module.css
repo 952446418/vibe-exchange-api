@@ -1,0 +1,174 @@
+.title {
+  min-width: 0;
+  overflow: hidden;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.title:after {
+  position: absolute;
+  inset: 0;
+  content: "";
+}
+.title:focus-visible:after {
+  box-shadow: inset 0 0 0 3px var(--gold);
+}
+:global(.card) {
+  cursor: pointer;
+}
+.badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 10px;
+  border: 1px solid #beb27159;
+  background: #397b6438;
+  color: #dcc893;
+  border-radius: 4px;
+  font-size: 13px;
+}
+.badge[data-live="true"]:before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #5bff9d;
+  box-shadow: 0 0 8px #61ffab;
+}
+.badge.top {
+  color: #462909;
+  background: var(--foil);
+  border-color: #fff3b4;
+  font-weight: 700;
+}
+.progress {
+  margin-top: 16px;
+  padding: 10px 14px;
+  background: linear-gradient(120deg, #14624970, #042b20);
+  border-left: 3px solid var(--gold);
+  font-size: 14px;
+}
+.invite {
+  margin-top: 14px;
+  padding: 12px 14px;
+  background: linear-gradient(120deg, #14624970, #042b20);
+  border-left: 3px solid var(--gold);
+}
+.invite p {
+  margin: 0 0 10px;
+  font-size: 14px;
+}
+.invite b {
+  color: var(--gold);
+  margin-right: 6px;
+}
+.invite .btn {
+  min-height: 39px;
+  width: 100%;
+  font-size: 15px;
+}
+.progress[data-state="warn"] {
+  border-left-color: #ff9d5c;
+  color: #ffd9b8;
+}
+.progress[data-state="ok"] {
+  border-left-color: var(--green);
+  color: #c9ecd9;
+}
+.notes {
+  margin-top: 18px;
+}
+.notes > small {
+  color: var(--gold);
+  font-weight: 700;
+  display: block;
+  margin-bottom: 2px;
+}
+.notes :global(.feed) > div {
+  padding: 12px 0;
+}
+.notes :global(.feed) p {
+  font-size: 14px;
+}
+.quiet {
+  color: var(--dim);
+  font-size: 14px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .badge {
+    animation: appear 260ms var(--motion) both;
+  }
+  .badge:nth-child(2) {
+    animation-delay: 60ms;
+  }
+  .badge:nth-child(3) {
+    animation-delay: 120ms;
+  }
+  .badge:nth-child(4) {
+    animation-delay: 180ms;
+  }
+  .notes :global(.feed) > div {
+    animation: rise 360ms var(--motion) both;
+  }
+  .notes :global(.feed) > div:nth-child(2) {
+    animation-delay: 90ms;
+  }
+  .notes :global(.feed) > div:nth-child(3) {
+    animation-delay: 180ms;
+  }
+}
+.photo {
+  width: 100%;
+  object-fit: cover;
+  display: block;
+  background: none;
+}
+.fallback {
+  position: relative;
+  isolation: isolate;
+  display: grid;
+  place-items: center;
+  background: linear-gradient(
+    var(--angle),
+    hsl(var(--h) 54% 12%),
+    hsl(calc(var(--h) + 54) 65% 40%),
+    hsl(var(--h) 80% 81%)
+  );
+}
+.fallback i {
+  position: absolute;
+  inset: 12% 26%;
+  border-radius: 55% 45% 65% 35%;
+  transform: rotate(var(--angle));
+  background: radial-gradient(
+    circle at 30% 25%,
+    #fffb,
+    #fff2 28%,
+    #14082e88 70%,
+    #eee8
+  );
+  box-shadow:
+    0 0 42px #fffc,
+    inset 0 0 5px white;
+  z-index: -1;
+}
+.fallback b {
+  font: 900 clamp(16px, 2.3vw, 36px) var(--serif);
+  color: #fff;
+  letter-spacing: 0.12em;
+  text-shadow: 0 1px 12px #000a;
+}
+@media (max-width: 760px) {
+  .fallback b {
+    margin-top: 15px;
+  }
+  dialog .fallback b {
+    font-size: 26px;
+  }
+}

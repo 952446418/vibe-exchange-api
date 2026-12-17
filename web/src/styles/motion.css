@@ -1,0 +1,285 @@
+@media (min-width: 761px) {
+  .home .grid .card:nth-child(4) {
+    display: none;
+  }
+}
+@media (max-width: 760px) {
+  .wideOnly {
+    display: none;
+  }
+}
+.links button {
+  color: var(--ivory);
+}
+.desc small {
+  white-space: nowrap;
+}
+.desc p {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.draw small {
+  display: block;
+  margin-top: 8px;
+}
+dialog {
+  overflow-wrap: anywhere;
+}
+.investment label {
+  display: block;
+  margin-top: 18px;
+  color: var(--gold);
+}
+.investment input,
+.investment textarea {
+  display: block;
+  width: 100%;
+  background: #001b15;
+  color: var(--ivory);
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  margin-top: 6px;
+  font: inherit;
+  font-size: 16px;
+}
+.tape {
+  overflow: hidden;
+}
+.tape .feed {
+  position: relative;
+}
+.tape .feed > div:last-child {
+  position: absolute;
+  top: 100%;
+  width: 100%;
+}
+.amount {
+  display: inline-flex;
+  vertical-align: top;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+.amount > span {
+  overflow: hidden;
+  height: 1em;
+}
+.amount > span > span {
+  display: block;
+  height: 1em;
+}
+.amount > span > span:before {
+  content: attr(data-prior);
+  display: block;
+  white-space: pre;
+  line-height: 1;
+}
+#categories {
+  overflow: auto;
+  scrollbar-width: none;
+  mask-image: linear-gradient(
+    90deg,
+    transparent,
+    #000 var(--left, 0px),
+    #000 calc(100% - var(--right, 0px)),
+    transparent
+  );
+}
+#categories button {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+@media (max-width: 760px) {
+  dialog.sheet {
+    width: 100%;
+    max-width: none;
+    margin: auto 0 0;
+    inset: auto 0 0;
+    border-radius: 18px 18px 0 0;
+    padding-bottom: calc(24px + env(safe-area-inset-bottom));
+  }
+}
+:root {
+  --motion: cubic-bezier(0.22, 1, 0.36, 1);
+  --fade: cubic-bezier(0.4, 0, 0.2, 1);
+  --cross: 500ms;
+}
+@keyframes appear {
+  from {
+    opacity: 0;
+    transform: scale(0.95);
+  }
+}
+@keyframes slide {
+  from {
+    transform: translateY(100%);
+  }
+}
+@keyframes enter {
+  from {
+    opacity: 0;
+    transform: translateY(-12px);
+  }
+}
+@keyframes pulse {
+  0% {
+    transform: scale(0.7);
+    opacity: 1;
+  }
+  90%,
+  100% {
+    transform: scale(2.8);
+    opacity: 0;
+  }
+}
+@keyframes reveal {
+  from {
+    transform: translateY(110%);
+  }
+}
+@keyframes shuffle {
+  from {
+    transform: translate(-10%, 14px) rotate(-6deg) scale(0.89);
+    opacity: 0;
+  }
+  60% {
+    transform: translate(2%, 0) rotate(1.5deg);
+  }
+}
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(14px);
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  button,
+  .btn {
+    transition: scale 320ms var(--motion);
+  }
+  button:not(:disabled):active,
+  .btn:active,
+  .card:active {
+    scale: 0.95;
+    transition: scale 90ms;
+  }
+  .card button:active {
+    scale: 1;
+  }
+  .pulse i {
+    position: relative;
+  }
+  .pulse i:after {
+    content: "";
+    position: absolute;
+    inset: -1px;
+    border-radius: 50%;
+    border: 1px solid var(--green);
+    animation: pulse 1600ms infinite;
+  }
+  dialog[open] {
+    animation: appear 260ms var(--motion);
+  }
+  .tape .feed > div:first-child {
+    animation: enter 360ms var(--motion);
+  }
+  .mask {
+    display: block;
+    overflow: hidden;
+  }
+  .mask > * {
+    display: block;
+    animation: reveal 900ms var(--motion) both;
+  }
+  .mask:nth-child(2) > * {
+    animation-delay: 120ms;
+  }
+  .heroInfo .actions {
+    animation: rise 700ms var(--motion) 260ms both;
+  }
+  .shuffled .cover {
+    animation: shuffle 560ms var(--motion);
+  }
+  ::view-transition-group(root) {
+    animation-duration: var(--cross);
+  }
+  ::view-transition-old(root),
+  ::view-transition-new(root) {
+    animation-duration: var(--cross);
+    animation-timing-function: var(--fade);
+  }
+  ::view-transition-group(work-art) {
+    animation-duration: 500ms;
+    animation-timing-function: var(--motion);
+  }
+  @media (max-width: 760px) {
+    :root {
+      --cross: 300ms;
+    }
+    dialog.sheet[open] {
+      animation: slide 420ms var(--motion);
+    }
+  }
+  @media (hover: hover) and (pointer: fine) {
+    .card:after {
+      content: "";
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      opacity: 0;
+      background: radial-gradient(
+        260px circle at var(--x) var(--y),
+        #ffe4a32b,
+        transparent
+      );
+      transition: opacity 300ms var(--fade);
+    }
+    .card:hover:after {
+      opacity: 1;
+    }
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *:before,
+  *:after {
+    animation: none !important;
+    transition: none !important;
+  }
+  .card:hover {
+    transform: none;
+  }
+  ::view-transition-group(*),
+  ::view-transition-old(*),
+  ::view-transition-new(*) {
+    animation: none !important;
+  }
+}
+body:has(dialog[open]) .grid .cover {
+  view-transition-name: none !important;
+}
+dialog:not(.shuffled) .cover {
+  view-transition-name: work-art;
+}
+.grid {
+  position: relative;
+}
+.card .desc > div {
+  gap: 5px;
+}
+.card .desc > div > button {
+  min-width: 0;
+}
+.card .desc > div > button:active {
+  scale: 1;
+}
+.card .desc > div > button:hover {
+  filter: none;
+}
+@media (max-width: 760px) {
+  .links.expanded button {
+    text-align: left;
+    height: 38px;
+  }
+}

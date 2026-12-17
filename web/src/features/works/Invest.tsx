@@ -1,0 +1,211 @@
+import { useState, type MouseEvent } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  api,
+  authSession,
+  type InvestResult,
+  type Work,
+} from "../../api/client";
+import { Dialog } from "../../components/Dialog";
+import { Amount } from "../../components/Amount";
+import { burst } from "../../components/confetti";
+import { playChime } from "../../components/sound";
+import { useNavigation } from "../../components/navigation";
+import { signIn, useAuth } from "../../components/auth";
+import { markInvested } from "./session-invested";
+import styles from "./Work.module.css";
+
+export function Invest({ work, back }: { work: Work; back: () => void }) {
+  const [amount, setAmount] = useState("100");
+  const [comment, setComment] = useState("");
+  const [confirm, setConfirm] = useState(false);
+  const [result, setResult] = useState<InvestResult | null>(null);
+  const cache = useQueryClient();
+  const { signedIn } = useAuth();
+  const demoMode = import.meta.env.VITE_BROWSER_DEMO === "true";
+  const [authBusy, setAuthBusy] = useState(false);
+  const [authError, setAuthError] = useState("");
+  // 战报只查业务数据；登录态以 auth 会话为唯一事实源
+  const report = useQuery({
+    queryKey: ["investorReport"],
+    queryFn: api.investorReport,
+    retry: false,
+    enabled: signedIn,
+  });
+
+  /** 未登录时的原地一键进入：不跳走、不丢已填内容 */
+  async function oneClick() {
+    if (authBusy) return;
+    setAuthBusy(true);
+    setAuthError("");
+    try {
+      if (!import.meta.env.DEV && !demoMode)
+        throw new Error("主站登录接口尚未配置；当前活动登录仅支持本地模拟。");
+      const s = await authSession();
+      signIn(s.token, s.nickname, s.userId);
+      void cache.invalidateQueries({ queryKey: ["investorReport"] });
+    } catch (e) {
+      setAuthError(e instanceof Error ? e.message : "登录暂不可用");
+    } finally {
+      setAuthBusy(false);
+    }
+  }
+
+  const length = Array.from(comment.replace(/\s/g, "")).length;
+  const valid =
+    Number.isInteger(+amount) && +amount >= 100 && +amount % 100 === 0 && length >= 8;
+  const invest = useMutation({
+    mutationFn: () => api.invest(work.workId, +amount, comment),
+  });
+
+  function submit(e: MouseEvent<HTMLButtonElement>) {
+    const box = e.currentTarget.getBoundingClientRect();
+    invest.mutate(undefined, {
+      onSuccess: (data) => {
+        for (const key of [
+          ["market"],
+          ["feed"],
+          ["works"],
+          ["rankings", "main"],
+          ["investorReport"],
+          ["wallet"],
+          ["work", work.workId],
+        ])
+          void cache.invalidateQueries({ queryKey: key });
+        markInvested(work.workId);
+        setResult(data);
+        burst(
+          box.x + box.width / 2,
+          box.y,
+          24,
+          e.currentTarget.closest("dialog"),
+        );
+        void playChime();
+      },
+    });
+  }
+
+  return (
+    <Dialog
+      sheet
+      title={result ? "注资成功" : confirm ? "核对注资" : "我要注资"}
+    >
+      <p>
+        {work.number}　·　{work.title}
+      </p>
+      {result ? (
+        <>
+          <h3 className="generated">已投 {amount} 算力币</h3>
+          <div className="row">
+            <strong>剩余算力币</strong>
+            <span>
+              <Amount value={result.balance} />
+            </span>
+          </div>
+          <div className="row">
+            <strong>已覆盖作品</strong>
+            <span>{result.investedWorks} 件</span>
+          </div>
+          <p>“{comment}”</p>
+          <div className="actions">
+            <button className="btn alt" onClick={back}>
+              返回作品
+            </button>
+          </div>
+        </>
+      ) : confirm ? (
+        <>
+          <h3>{amount} 算力币</h3>
+          <p>“{comment}”</p>
+          {invest.isError && (
+            <>
+              <p role="alert">提交未成功：{invest.error.message}</p>
+              {!signedIn && (
+                <div className="actions">
+                  <button
+                    type="button"
+                    className="btn alt"
+                    disabled={authBusy}
+                    onClick={() => void oneClick()}
+                  >
+                    {authBusy ? "进入中…" : demoMode ? "进入演示身份" : "登录主站"}
+                  </button>
+                </div>
+              )}
+            </>
+          )}
+          <div className="actions">
+            <button
+              className="btn alt"
+              disabled={invest.isPending}
+              onClick={() => setConfirm(false)}
+            >
+              修改
+            </button>
+            <button
+              className="btn"
+              disabled={invest.isPending}
+              onClick={submit}
+            >
+              {invest.isPending ? "注资中…" : "确认注资"}
+            </button>
+          </div>
+        </>
+      ) : (
+        <form
+          className="investment"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (valid) setConfirm(true);
+          }}
+        >
+          {!signedIn && (
+            <div className={styles.invite}>
+              <p>
+                <b>尚未进入</b>　{demoMode ? "进入演示身份即可使用 3 张百元大钞。" : "登录主站后即可参加活动。"}
+              </p>
+              <button
+                type="button"
+                className="btn alt"
+                disabled={authBusy}
+                onClick={() => void oneClick()}
+              >
+                {authBusy ? "处理中…" : demoMode || import.meta.env.DEV ? "进入演示身份" : "登录主站"}
+              </button>
+              {authError && <p role="alert">{authError}</p>}
+            </div>
+          )}
+          <label>
+            投票金额 · 每张 100，可投任意张数，不可自投
+            <input
+              type="number"
+            min="100"
+              step="100"
+              required
+              value={amount}
+              onChange={(e) => setAmount(e.target.value)}
+            />
+          </label>
+          <label>
+            尽调批注 · {length} 字
+            <textarea
+              placeholder="说说你为什么看好这件作品，至少 8 字"
+              rows={3}
+              value={comment}
+              onChange={(e) => setComment(e.target.value)}
+            />
+          </label>
+          <p>余额投完时至少持有 2 件不同作品；12 月 28 日起封榜锁仓，不能改投。</p>
+          <div className="actions">
+            <button type="button" className="btn alt" onClick={back}>
+              返回作品
+            </button>
+            <button disabled={!valid} className="btn">
+              核对注资
+            </button>
+          </div>
+        </form>
+      )}
+    </Dialog>
+  );
+}

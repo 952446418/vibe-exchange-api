@@ -1,0 +1,104 @@
+.live {
+  display: flex;
+  grid-column: 1/-1;
+  gap: 16px;
+  align-items: center;
+  border-top: 1px solid var(--line);
+  padding: 14px 22px 0;
+  margin: 16px 4px -5px;
+  text-align: left;
+  font-size: 15px;
+}
+.live > a {
+  flex-shrink: 0;
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.stream {
+  flex: 1;
+  min-width: 0;
+}
+.stream :global(.feed) > div {
+  border: 0;
+  align-items: center;
+  padding: 3px 0;
+  gap: 12px;
+}
+.stream :global(.feed) > div > div {
+  display: flex;
+  align-items: baseline;
+  white-space: nowrap;
+  min-width: 0;
+  gap: 5px;
+}
+.stream :global(.feed) :is(strong, button, p) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  margin: 0;
+}
+.stream :global(.feed) :is(strong, button) {
+  max-width: 20%;
+  flex-shrink: 0;
+}
+.stream :global(.feed) p {
+  font-size: 14px;
+}
+.stream :global(.empty) {
+  padding: 5px;
+  background: none;
+  border: 0;
+  box-shadow: none;
+}
+@media (max-width: 960px) {
+  .stream small {
+    display: none;
+  }
+  .stream :global(.feed) > div > div {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .stream :global(.feed) :is(strong, button) {
+    display: inline-block;
+    vertical-align: bottom;
+    max-width: 33%;
+  }
+}
+@media (max-width: 760px) {
+  .live {
+    margin: 0 4px;
+    padding: 7px 2px;
+    gap: 6px;
+    font-size: 12px;
+  }
+  .live > a {
+    gap: 2px;
+  }
+  .live > a svg {
+    width: 13px;
+  }
+  .stream :global(.feed) > div {
+    gap: 6px;
+  }
+  .stream :global(.feed) p {
+    font-size: 12px;
+  }
+  .stream :global(.avatar) {
+    width: 26px;
+    height: 26px;
+  }
+  .stream :global(.feed) :is(strong, button) {
+    max-width: 29%;
+  }
+}
+@media (max-width: 410px) {
+  .stream :global(.avatar) {
+    display: none;
+  }
+  .live > a svg {
+    display: none;
+  }
+}

@@ -1,0 +1,346 @@
+.exchange {
+  overflow-wrap: anywhere;
+}
+.banner,
+.heading,
+.stamp,
+.entry,
+.switcher,
+.tabs {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+}
+.banner {
+  padding: 24px 5%;
+  margin-bottom: 22px;
+  border-block: 1px solid #e3b25c;
+  background:
+    linear-gradient(
+      90deg,
+      #06281e 0%,
+      #05241de8 20%,
+      transparent 46% 57%,
+      #06261de6 88%
+    ),
+    url(../../../art/hall.webp) center 46% / cover;
+  box-shadow:
+    inset 0 0 0 4px #041e165c,
+    inset 0 0 0 5px #e5b45170;
+}
+.banner small,
+.heading small,
+.pick small {
+  color: var(--gold);
+  font: 700 13px var(--num);
+  letter-spacing: 1px;
+}
+.banner h1 {
+  margin: 4px 0;
+  font-size: clamp(32px, 4vw, 46px);
+}
+.banner p {
+  color: var(--ivory);
+}
+.columns {
+  display: grid;
+  grid-template-columns: minmax(0, 1.22fr) minmax(0, 1fr);
+  align-items: start;
+  gap: 22px;
+}
+.columns > section {
+  padding: 26px clamp(16px, 2.2vw, 30px);
+}
+.heading {
+  min-height: 38px;
+  margin-bottom: 8px;
+}
+.heading h2 {
+  font-size: 26px;
+}
+.rule {
+  margin: 2px 0 12px;
+  padding: 11px 14px;
+  background: linear-gradient(120deg, #14624970, #042b20);
+  border-left: 3px solid var(--gold);
+  font-size: 14px;
+}
+.rule b {
+  color: var(--gold);
+  margin-right: 8px;
+}
+.stamp {
+  color: var(--dim);
+  font-size: 13px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--line);
+  margin-bottom: 6px;
+  font-variant-numeric: tabular-nums;
+}
+.exchange :global(.feed) > div > div {
+  min-width: 0;
+}
+.exchange :global(.feed) small {
+  white-space: nowrap;
+}
+.exchange :global(.feed) button {
+  font-weight: 700;
+  text-align: left;
+}
+.exchange :global(.feed) p {
+  font-size: 15px;
+}
+.exchange :global(.feed) > div {
+  padding: 18px 0;
+  align-items: baseline;
+}
+.orders :global(.feed) > div:first-child p {
+  color: var(--ivory);
+}
+.more {
+  width: 100%;
+  font-size: 16px;
+  margin: 12px auto;
+}
+.switcher {
+  display: none;
+}
+.tabs,
+.switcher {
+  padding: 4px;
+  background: #001c17a8;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  gap: 2px;
+  margin: 14px 0 16px;
+}
+.tabs a,
+.switcher a {
+  flex: 1;
+  text-align: center;
+  padding: 7px 0;
+  border-radius: 4px;
+  color: var(--ivory);
+  font-weight: 600;
+}
+.tabs a[aria-current],
+.switcher a[aria-current] {
+  color: #332008;
+  background: var(--foil);
+}
+.boards h3 {
+  font-size: 21px;
+  color: var(--gold);
+  margin: 18px 0 7px;
+}
+.boards p {
+  font-size: 14px;
+  margin-bottom: 10px;
+}
+.locked {
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  min-height: 290px;
+  padding: 30px 18px;
+  border: 1px solid #d7b75d4a;
+  border-radius: 8px;
+  background:
+    radial-gradient(ellipse at 50% 0, #a97d2530, transparent 62%),
+    repeating-linear-gradient(135deg, #ffffff05 0 1px, transparent 1px 9px),
+    #031a14cc;
+  text-align: center;
+}
+.locked > span {
+  font-size: 31px;
+}
+.locked h3 {
+  margin: 0;
+}
+.locked p {
+  color: var(--dim);
+}
+.lockedMock {
+  display: grid;
+  width: min(360px, 100%);
+  gap: 9px;
+  margin: 12px 0;
+}
+.lockedMock i {
+  display: block;
+  height: 15px;
+  border-radius: 4px;
+  background: linear-gradient(90deg, #d9bd7930, #d9bd7910 72%, transparent);
+}
+.lockedMock i:nth-child(2) {
+  width: 82%;
+}
+.lockedMock i:nth-child(3) {
+  width: 64%;
+}
+.locked > small {
+  color: var(--dim);
+}
+.entry {
+  text-align: left;
+  width: 100%;
+  color: var(--ivory);
+  border-bottom: 1px solid #d1ad6038;
+  padding: 12px 6px;
+  gap: 14px;
+}
+.entry:last-child {
+  border: 0;
+}
+.entry[data-finalist="true"] {
+  background: linear-gradient(90deg, #ffbe4117, transparent);
+}
+button.entry:hover {
+  background-color: #e2b45017;
+}
+.place {
+  color: #c6d8c9;
+  width: 32px;
+  text-align: center;
+  font: 700 18px var(--num);
+}
+.place[data-top="true"] {
+  background: var(--foil);
+  color: #462909;
+  height: 34px;
+  line-height: 29px;
+  clip-path: polygon(0 0, 100% 0, 100% 75%, 50% 100%, 0 75%);
+}
+.entry > span:nth-child(2) {
+  flex: 1;
+  min-width: 0;
+  font-weight: 600;
+}
+.entry small {
+  display: block;
+  font-size: 12px;
+  font-weight: 400;
+  margin-top: 3px;
+}
+.entry[data-finalist="true"] small {
+  color: #efcd82;
+}
+.entry b {
+  color: var(--green);
+  font: 700 17px var(--num);
+}
+.pick {
+  margin-top: 20px;
+  padding: 16px 18px;
+  background: linear-gradient(120deg, #14624970, #042b20);
+  border-left: 3px solid var(--gold);
+}
+.pick button {
+  display: block;
+  text-align: left;
+  font: 700 20px var(--serif);
+  margin: 9px 0;
+}
+.pick p:last-child {
+  margin-bottom: 0;
+}
+.pick h3 {
+  font-size: 18px;
+}
+.winner {
+  border-top: 1px solid var(--line);
+  padding: 12px 0;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .orders :global(.feed) > div:first-child {
+    animation: arrival 420ms var(--motion);
+  }
+}
+@keyframes arrival {
+  from {
+    transform: translateY(-12px);
+    opacity: 0;
+  }
+}
+@media (max-width: 960px) {
+  .columns {
+    display: block;
+  }
+  .switcher {
+    display: flex;
+  }
+  .columns[data-board="true"] .orders,
+  .columns[data-board="false"] .boards {
+    display: none;
+  }
+  .banner {
+    margin-bottom: 12px;
+  }
+}
+@media (max-width: 760px) {
+  .banner {
+    padding: 18px 14px;
+    background-position: center 40%;
+    background-size:
+      cover,
+      max(104%, 430px) auto;
+  }
+  .banner h1 {
+    font-size: clamp(22px, 6vw, 32px);
+  }
+  .banner small {
+    font-size: 11px;
+  }
+  .banner p {
+    display: none;
+  }
+  .banner :global(.btn) {
+    padding-inline: 12px;
+    min-height: 39px;
+  }
+  .columns > section {
+    padding: 16px;
+  }
+  .orders .heading b,
+  .heading h2 {
+    font-size: 21px;
+  }
+  .heading small,
+  .heading button,
+  .stamp {
+    font-size: 12px;
+    letter-spacing: 0;
+  }
+  .stamp {
+    gap: 5px;
+    flex-wrap: wrap;
+  }
+  .entry {
+    gap: 9px;
+    padding: 12px 3px;
+  }
+  .entry b {
+    font-size: 15px;
+  }
+  .exchange :global(.feed) > div {
+    padding: 14px 0;
+  }
+  .exchange :global(.feed) p {
+    font-size: 14px;
+  }
+  .boards h3 {
+    font-size: 18px;
+  }
+  .pick {
+    padding: 12px;
+  }
+}
+@media (max-width: 360px) {
+  .banner :global(.btn) svg {
+    display: none;
+  }
+  .stamp {
+    font-size: 11px;
+  }
+}

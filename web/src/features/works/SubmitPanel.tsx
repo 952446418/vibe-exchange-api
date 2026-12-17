@@ -1,0 +1,454 @@
+import { useEffect, useRef, useState } from "react";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { api, authSession, type Work } from "../../api/client";
+import { Dialog } from "../../components/Dialog";
+import { signIn, useAuth } from "../../components/auth";
+import { useNavigation } from "../../components/navigation";
+import { useMarket } from "../market/Market";
+import { Cover } from "./Work";
+import styles from "./SubmitPanel.module.css";
+
+type Upload = { url: string; name: string } | null;
+type Draft = {
+  fields: {
+    title: string;
+    pitch: string;
+    category: string;
+    otherCategory: string;
+    tokenPay: boolean;
+  };
+  cover: Upload;
+  video: Upload;
+  demoLink: string;
+};
+
+// 草稿在会话内持久：面板因任何原因关闭再打开，写过的内容原样恢复；
+// 提交成功后才清空。
+let draft: Draft | null = null;
+
+function readAsBase64(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result).split(",")[1] ?? "");
+    reader.onerror = () => reject(new Error("读取文件失败"));
+    reader.readAsDataURL(file);
+  });
+}
+
+export function SubmitPanel() {
+  const { open } = useNavigation();
+  const { signedIn, nickname, userId } = useAuth();
+  const cache = useQueryClient();
+  const demoMode = import.meta.env.VITE_BROWSER_DEMO === "true";
+  const [authBusy, setAuthBusy] = useState(false);
+  const [authError, setAuthError] = useState("");
+  const market = useMarket();
+
+  /** 未登录时的原地一键进入：不跳走、草稿不丢 */
+  async function oneClick() {
+    if (authBusy) return;
+    setAuthBusy(true);
+    setAuthError("");
+    try {
+      if (!import.meta.env.DEV && !demoMode)
+        throw new Error("主站登录接口尚未配置；当前活动登录仅支持本地模拟。");
+      const s = await authSession();
+      signIn(s.token, s.nickname, s.userId);
+      void cache.invalidateQueries({ queryKey: ["investorReport"] });
+    } catch (e) {
+      setAuthError(e instanceof Error ? e.message : "登录暂不可用");
+    } finally {
+      setAuthBusy(false);
+    }
+  }
+  const categories = market.data?.categories ?? [];
+  const nextNumber =
+    "VIBE-" + String((market.data?.listed ?? 128) + 1).padStart(3, "0");
+
+  const [fields, setFields] = useState(
+    draft?.fields ?? {
+      title: "",
+      pitch: "",
+      category: "",
+      otherCategory: "",
+      tokenPay: false,
+    },
+  );
+  const [cover, setCover] = useState<Upload>(draft?.cover ?? null);
+  const [coverBusy, setCoverBusy] = useState(false);
+  const [coverError, setCoverError] = useState("");
+  const [demoLink, setDemoLink] = useState(draft?.demoLink ?? "");
+  const [video, setVideo] = useState<Upload>(draft?.video ?? null);
+  const [videoBusy, setVideoBusy] = useState(false);
+  const [videoError, setVideoError] = useState("");
+  const [done, setDone] = useState<{
+    workId: string;
+    number: string;
+    status: string;
+  } | null>(null);
+  const coverInput = useRef<HTMLInputElement>(null);
+  const videoInput = useRef<HTMLInputElement>(null);
+  const set = (patch: Partial<typeof fields>) =>
+    setFields((f) => ({ ...f, ...patch }));
+
+  // 每次改动即存草稿：面板因任何原因关闭再打开，内容原样恢复
+  useEffect(() => {
+    draft = { fields, cover, video, demoLink };
+  }, [fields, cover, video, demoLink]);
+
+  const pitchLength = Array.from(fields.pitch.trim()).length;
+  const coverReady = !!cover?.url;
+  const demoReady = /^https:\/\/.+/.test(demoLink.trim());
+  const category =
+    fields.category === "其他" ? fields.otherCategory.trim() : fields.category;
+  const tokenPay = fields.category !== "视频" && fields.tokenPay;
+  const valid =
+    fields.title.trim().length >= 2 &&
+    pitchLength >= 8 &&
+    categories.includes(fields.category) &&
+    (fields.category !== "其他" || fields.otherCategory.trim().length >= 2) &&
+    coverReady &&
+    demoReady;
+
+  const previewWork: Work = {
+    workId: "preview",
+    title: fields.title.trim() || "你的作品",
+    category: category || "待选分类",
+    description: fields.pitch.trim() || "写一段安利，让投资人一眼心动。",
+    author: nickname || "你",
+    authorId: userId || "preview-user",
+    number: nextNumber,
+    status: "listed",
+    coverUrl: cover?.url ?? null,
+    demoUrl: demoLink,
+    videoUrl: video?.url ?? null,
+    tokenPay,
+    avatarUrl: null,
+  };
+
+  async function pickCover(file: File | undefined) {
+    if (!file) return;
+    setCoverError("");
+    if (!/image\/(png|jpeg|jpg|webp|gif)/.test(file.type))
+      return setCoverError("仅支持 PNG / JPG / WebP / GIF 图片");
+    if (file.size > 3 * 1024 * 1024)
+      return setCoverError("图片请控制在 3MB 以内");
+    setCoverBusy(true);
+    try {
+      const data = await readAsBase64(file);
+      const type = file.type === "image/jpg" ? "image/jpeg" : file.type;
+      const url = await api.uploadAsset(data, type);
+      setCover({ url, name: file.name });
+    } catch (e) {
+      setCoverError(e instanceof Error ? e.message : "上传失败，请重试");
+    } finally {
+      setCoverBusy(false);
+    }
+  }
+
+  async function pickVideo(file: File | undefined) {
+    if (!file) return;
+    setVideoError("");
+    if (!/video\/(mp4|webm)/.test(file.type))
+      return setVideoError("仅支持 MP4 / WebM 视频");
+    if (file.size > 25 * 1024 * 1024)
+      return setVideoError("视频请控制在 25MB 以内");
+    setVideoBusy(true);
+    try {
+      const data = await readAsBase64(file);
+      const url = await api.uploadAsset(data, file.type);
+      setVideo({ url, name: file.name });
+    } catch (e) {
+      setVideoError(e instanceof Error ? e.message : "上传失败，请重试");
+    } finally {
+      setVideoBusy(false);
+    }
+  }
+
+  const submit = useMutation({
+    mutationFn: () =>
+      api.createWork({
+        title: fields.title.trim(),
+        description: fields.pitch.trim(),
+        category,
+        coverUrl: cover!.url,
+        demoUrl: demoLink.trim(),
+        videoUrl: video?.url ?? null,
+        tokenPay,
+      }),
+  });
+
+  if (done)
+    return (
+      <Dialog sheet title="挂牌成功">
+        <h3 className="generated">
+          {done.number}　{fields.title}
+        </h3>
+        <p>作品已挂牌，投资人现在就能在挂牌大厅里找到它并注资。</p>
+        <div className="actions">
+          <button
+            className="btn"
+            onClick={() => {
+              const id = done.workId;
+              setDone(null);
+              open(id);
+            }}
+          >
+            查看这件作品
+          </button>
+          <button className="btn alt" onClick={() => open("")}>
+            继续逛
+          </button>
+        </div>
+      </Dialog>
+    );
+
+  return (
+    <Dialog sheet title="我要挂牌">
+      <section className={styles.preview} aria-label="卡片实时预览">
+        <article className="card" style={{ cursor: "default" }}>
+          <div
+            className={styles.coverPick}
+            role="button"
+            tabIndex={0}
+            aria-label={cover ? "更换封面图" : "上传封面图（必传）"}
+            onClick={() => coverInput.current?.click()}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" || e.key === " ") {
+                e.preventDefault();
+                coverInput.current?.click();
+              }
+            }}
+          >
+            {cover?.url ? (
+              <Cover work={previewWork} />
+            ) : (
+              <div className={styles.coverPlaceholder}>
+                点击上传封面图
+                <br />
+                这里就是投资人看到的第一眼
+              </div>
+            )}
+            <span>{nextNumber}</span>
+            <i className={styles.coverPickHint}>
+              {coverBusy ? "上传中…" : cover ? "更换封面" : "点击上传 · 必传"}
+            </i>
+          </div>
+          {coverError && (
+            <p role="alert" className={styles.coverError}>
+              {coverError}
+            </p>
+          )}
+          <input
+            ref={coverInput}
+            type="file"
+            accept="image/png,image/jpeg,image/webp,image/gif"
+            className={styles.fileHidden}
+            hidden
+            onChange={(e) => void pickCover(e.target.files?.[0])}
+          />
+          <div className="desc">
+            <div>
+              <b className={fields.title ? "" : styles.ghost}>
+                {fields.title.trim() || "你的作品名"}
+              </b>
+              <small className={fields.category ? "" : styles.ghost}>
+                {fields.category || "分类"}
+              </small>
+            </div>
+            <p>{previewWork.author}</p>
+            <sub>▲ 投资人将看到这张卡片</sub>
+          </div>
+        </article>
+      </section>
+
+      {!signedIn && (
+        <div className={styles.invite}>
+          <p>
+            <b>尚未进入</b>　{demoMode ? "进入演示身份后可体验挂牌流程。" : "登录主站账号后即可挂牌。"}
+          </p>
+          <button
+            type="button"
+            className="btn alt"
+            disabled={authBusy}
+            onClick={() => void oneClick()}
+          >
+            {authBusy ? "处理中…" : demoMode || import.meta.env.DEV ? "进入演示身份" : "登录主站"}
+          </button>
+          {authError && <p role="alert">{authError}</p>}
+        </div>
+      )}
+
+      <form
+        className="investment"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (valid && !submit.isPending)
+            submit.mutate(undefined, {
+              onSuccess: (data) => {
+                draft = null;
+                for (const key of [["works"], ["market"], ["rankings", "main"]])
+                  void cache.invalidateQueries({ queryKey: key });
+                setDone(data);
+              },
+            });
+        }}
+      >
+        <label className={styles.section}>
+          <span className={styles.step}>
+            1 · 选个分类
+            <i>{fields.category ? `✓ ${fields.category}` : "还没选"}</i>
+          </span>
+          <div className={styles.chips}>
+            {categories.map((c) => (
+              <button
+                type="button"
+                key={c}
+                aria-pressed={fields.category === c}
+                className={fields.category === c ? styles.chipSel : styles.chip}
+                onClick={() => set({ category: c })}
+              >
+                {c}
+              </button>
+            ))}
+          </div>
+          {fields.category === "其他" && (
+            <input
+              required
+              minLength={2}
+              maxLength={20}
+              value={fields.otherCategory}
+              onChange={(e) => set({ otherCategory: e.target.value })}
+              placeholder="填写自定义分类"
+            />
+          )}
+        </label>
+
+        <label className={styles.section}>
+          <span className={styles.step}>2 · 起个响亮的名字</span>
+          <input
+            required
+            minLength={2}
+            maxLength={24}
+            value={fields.title}
+            onChange={(e) => set({ title: e.target.value })}
+            placeholder="给作品起个响亮的名字"
+          />
+        </label>
+
+        <label className={styles.section}>
+          <span className={styles.step}>
+            3 · 安利一下它
+            <i>
+              {pitchLength >= 8
+                ? "✓ 已经很吸引人了"
+                : `已写 ${pitchLength} 字，至少 8 字`}
+            </i>
+          </span>
+          <textarea
+            required
+            rows={3}
+            value={fields.pitch}
+            onChange={(e) => set({ pitch: e.target.value })}
+            placeholder="像向朋友安利那样介绍它：能做什么、哪里最让人惊喜？"
+          />
+        </label>
+
+        <div className={styles.section}>
+          <span className={styles.step}>
+            4 · 让投资人玩到它
+            <i>{demoReady ? "✓ 就绪" : "需要填写在线演示地址"}</i>
+          </span>
+          <input
+            type="url"
+            required
+            value={demoLink}
+            onChange={(e) => setDemoLink(e.target.value)}
+            placeholder="https:// 你的作品在线演示地址（必填）"
+          />
+          {video ? (
+            <div className={styles.assetDone}>
+              <div>
+                <p>🎬 {video.name}</p>
+                <button
+                  type="button"
+                  onClick={() => setVideo(null)}
+                >
+                  移除视频
+                </button>
+              </div>
+            </div>
+          ) : (
+            <button
+              type="button"
+              className={styles.dropzone}
+              disabled={videoBusy}
+              onClick={() => videoInput.current?.click()}
+            >
+              {videoBusy ? "上传中…" : "可选：上传视频（MP4 / WebM，25MB 内）"}
+            </button>
+          )}
+          {videoError && <p role="alert">{videoError}</p>}
+          <input
+            ref={videoInput}
+            type="file"
+            accept="video/mp4,video/webm"
+            className={styles.fileHidden}
+            hidden
+            onChange={(e) => void pickVideo(e.target.files?.[0])}
+          />
+        </div>
+
+        <label className={styles.section}>
+          <span className={styles.step}>5 · TokenPay（可选）</span>
+          {fields.category === "视频" ? (
+            <p>视频类作品无需接入 TokenPay。</p>
+          ) : (
+            <>
+              <span>
+                <input
+                  type="checkbox"
+                  checked={tokenPay}
+                  onChange={(e) => set({ tokenPay: e.target.checked })}
+                />
+                我的作品已接入 TokenPay
+              </span>
+              <details>
+                <summary>查看接入说明与可复制提示词</summary>
+                <p>
+                  TokenPay 的用户密钥传递方式仍待平台确认。请勿把密钥拼进作品链接或前端公开变量。
+                </p>
+                <button
+                  type="button"
+                  onClick={() =>
+                    void navigator.clipboard?.writeText(
+                      "请为这个作品接入 TokenPay。密钥只保存在安全的服务端环境变量中，不放在 URL、页面脚本或公开日志里。",
+                    )
+                  }
+                >
+                  复制安全接入提示词
+                </button>
+              </details>
+            </>
+          )}
+        </label>
+
+        {submit.isError && (
+          <p role="alert">提交未成功：{submit.error.message}</p>
+        )}
+        <p>收盘复核通过后即算有效挂牌，届时参与年度评选。</p>
+        <div className="actions">
+          <button type="button" className="btn alt" onClick={() => open("")}>
+            返回大厅
+          </button>
+          <button
+            disabled={!signedIn || !valid || submit.isPending}
+            className="btn"
+          >
+            {submit.isPending ? "挂牌中…" : "提交挂牌"}
+          </button>
+        </div>
+      </form>
+    </Dialog>
+  );
+}

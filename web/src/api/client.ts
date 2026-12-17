@@ -1,0 +1,202 @@
+import createClient from "openapi-fetch";
+import type { paths, operations } from "./schema";
+import { signIn } from "../components/auth";
+
+type Data<K extends keyof operations> =
+  operations[K]["responses"][200]["content"]["application/json"]["data"];
+export type Rankings = Data<"getRankings">;
+export type Work = Data<"getWork">;
+export type WorkPage = Data<"listWorks">;
+export type Feed = Data<"getFeed">;
+export type OrderFeed = Data<"getFeed">["items"];
+export type InvestResult = Data<"invest">;
+export type InvestorReport = Data<"investorReport">;
+export type Wallet = Data<"wallet">;
+export type ReallocateResult = Data<"reallocate">;
+export type Market = Data<"getMarket">;
+export type Awards = Data<"getAwards">;
+export type CreateWorkInput = {
+  title: string;
+  description: string;
+  category: string;
+  coverUrl: string;
+  demoUrl: string;
+  videoUrl?: string | null;
+  tokenPay: boolean;
+};
+export type Filters = Pick<
+  NonNullable<operations["listWorks"]["parameters"]["query"]>,
+  "q" | "category"
+>;
+function authToken() {
+  try {
+    return localStorage.getItem("vibe-token") ?? "";
+  } catch {
+    return "";
+  }
+}
+const client = createClient<paths>({
+  baseUrl: import.meta.env.VITE_API_ORIGIN ?? "",
+  // 会话令牌统一注入；若令牌失效（后端重启等），静默重建身份并重试一次
+  fetch: async (input: Request, init?: RequestInit): Promise<Response> => {
+    const send = (token: string) => {
+      const headers = new Headers(init?.headers);
+      if (token) headers.set("authorization", `Bearer ${token}`);
+      return fetch(input, { ...init, headers });
+    };
+    const token = authToken();
+    let res = await send(token);
+    if (
+      res.status === 401 &&
+      token &&
+      !input.url.includes("/auth/session")
+    ) {
+      try {
+        const fresh = await authSession();
+        signIn(fresh.token, fresh.nickname, fresh.userId);
+        res = await send(fresh.token);
+      } catch {
+        // 恢复失败则原样返回 401
+      }
+    }
+    return res;
+  },
+});
+const path = { eventId: "vibe-2026" };
+const base = "/api/v1/events/{eventId}" as const;
+const browserOnlyDemo = import.meta.env.VITE_BROWSER_DEMO === "true";
+const browserDemo = browserOnlyDemo
+  ? (await import("./browser-demo")).browserDemo
+  : undefined;
+export type Session = {
+  token: string;
+  userId: string;
+  nickname: string;
+  balance: number;
+};
+/** 一键进入活动：带令牌则恢复身份，否则自动创建活动用户 */
+export async function authSession(): Promise<Session> {
+  if (browserDemo) return browserDemo.authSession();
+  let token = "";
+  try {
+    token = localStorage.getItem("vibe-token") ?? "";
+  } catch {
+    // 忽略存储读取失败
+  }
+  const r = await fetch(`/api/v1/events/${path.eventId}/auth/session`, {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      ...(token ? { authorization: `Bearer ${token}` } : {}),
+    },
+    body: JSON.stringify({}),
+  });
+  const j = await r.json();
+  if (!r.ok || !j?.data) throw new Error(j?.error?.message ?? "未能进入活动");
+  return j.data;
+}
+async function unwrap<T>(
+  request: Promise<{
+    data?: { data: T };
+    error?: { error: { message: string } };
+  }>,
+) {
+  const { data, error } = await request;
+  if (!data) throw new Error(error?.error.message ?? "数据暂时不可用");
+  return data.data;
+}
+export const api = {
+  market: () => browserDemo ? Promise.resolve(browserDemo.market()) : unwrap(client.GET(`${base}/market`, { params: { path } })),
+  feed: () => browserDemo ? Promise.resolve(browserDemo.feed()) : unwrap(client.GET(`${base}/feed`, { params: { path } })),
+  rankings: () =>
+    browserDemo ? Promise.resolve(browserDemo.rankings()) : unwrap(
+      client.GET(`${base}/rankings`, {
+        params: { path, query: { board: "main" } },
+      }),
+    ),
+  awards: () => browserDemo ? Promise.resolve(browserDemo.awards()) : unwrap(client.GET(`${base}/awards`, { params: { path } })),
+  work: (workId: string) =>
+    browserDemo ? Promise.resolve(browserDemo.work(workId)) : unwrap(
+      client.GET(`${base}/works/{workId}`, {
+        params: { path: { ...path, workId } },
+      }),
+    ),
+  list: (filters: Filters, cursor?: string) =>
+    browserDemo ? Promise.resolve(browserDemo.list(filters, cursor)) : unwrap(
+      client.GET(`${base}/works`, {
+        params: { path, query: { ...filters, cursor, limit: 12 } },
+      }),
+    ),
+  random: (filters: Filters, exclude?: string) =>
+    browserDemo ? Promise.resolve(browserDemo.random(filters, exclude)) : unwrap(
+      client.GET(`${base}/works/random`, {
+        params: { path, query: { ...filters, exclude } },
+      }),
+    ),
+  invest: (workId: string, amount: number, comment: string) =>
+    browserDemo ? Promise.resolve(browserDemo.invest(workId, amount, comment)) : unwrap(
+      client.POST(`${base}/works/{workId}/investments`, {
+        params: {
+          path: { ...path, workId },
+          header: { "Idempotency-Key": crypto.randomUUID() },
+        },
+        body: { amount, comment },
+      }),
+    ),
+  investorReport: () =>
+    browserDemo ? Promise.resolve(browserDemo.investorReport()) : unwrap(client.GET(`${base}/investor-report`, { params: { path } })),
+  wallet: () => browserDemo ? Promise.resolve(browserDemo.wallet()) : unwrap(client.GET(`${base}/wallet`, { params: { path } })),
+  reallocate: (body: {
+    fromWorkId: string;
+    toWorkId: string | null;
+    amount: number;
+  }) =>
+    browserDemo ? Promise.resolve(browserDemo.reallocate(body)) : unwrap(
+      client.POST(`${base}/portfolio/reallocate`, {
+        params: {
+          path,
+          header: { "Idempotency-Key": crypto.randomUUID() },
+        },
+        body,
+      }),
+    ),
+  commentOnly: (workId: string, comment: string) =>
+    browserDemo ? Promise.resolve(browserDemo.commentOnly(workId, comment)) : unwrap(
+      client.POST(`${base}/works/{workId}/reviews`, {
+        params: {
+          path: { ...path, workId },
+          header: { "Idempotency-Key": crypto.randomUUID() },
+        },
+        body: { comment },
+      }),
+    ),
+  uploadAsset: async (data: string, type: string) => {
+    if (browserDemo) return browserDemo.uploadAsset(data, type);
+    const r = await fetch(`/api/v1/events/${path.eventId}/uploads`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ data, type }),
+    });
+    const text = await r.text();
+    let j: { data?: { url?: string }; error?: { message?: string } } | null =
+      null;
+    try {
+      j = JSON.parse(text);
+    } catch {
+      // 空响应/非 JSON（如网关层错误），走统一提示
+    }
+    if (!r.ok || !j?.data?.url)
+      throw new Error(j?.error?.message ?? `上传未成功（${r.status}），请重试`);
+    return j.data.url;
+  },
+  createWork: (body: CreateWorkInput) =>
+    browserDemo ? Promise.resolve(browserDemo.createWork(body)) : unwrap(
+      client.POST(`${base}/works`, {
+        params: {
+          path,
+          header: { "Idempotency-Key": crypto.randomUUID() },
+        },
+        body,
+      }),
+    ),
+};

@@ -1,49 +1,34 @@
-# AGENTS.md
+# AGENTS.md（仓级约定）
 
-给接手本仓库的人（和 AI）的操作约定。改代码前先读完这几条。
+前后端同仓。动手前先看这条，再看对应子目录的 `AGENTS.md`。
 
-## 事实基线
+## 边界
 
-- 后端：FastAPI + Pydantic v2，Python 3.11+。启动入口 `app.main:app`，默认端口 4317。
-- 前端在另一个仓库（`samlaying/linkgen-vibe-demo` 的 `vibe/`），不在本仓库内，不要在这里改前端。
-- 契约唯一来源是 `app/schemas.py` + 路由签名，产物是 `openapi.json`。**不要手写 openapi.json**。
-- `reference/fastify-spec/` 是上一版 TS/Fastify 骨架，只读归档。参考逻辑可以看，别在里面改代码、也别把它接回运行链路。
+- `web/` 前端、`api/` 后端，各自独立构建、独立发布，互不 import。
+- `contracts/openapi.json` 是前后端唯一接口事实，由 `api/` 生成，`web/` 只读。**不要手改**。
+- `reference/` 是只读归档，不参与运行，也不要往里加新代码。
 
 ## 改接口的固定动作
 
-1. 改 `app/schemas.py` 或路由签名。
-2. `python scripts/export_openapi.py` 重新生成 `openapi.json`。
-3. `python -m pytest -q` 全绿。
-4. 通知前端重跑 `npm run contract` 生成 `schema.d.ts`，并说明哪个字段变了。
+```bash
+# 改 api/app/schemas.py 或路由
+cd api && python scripts/export_openapi.py     # 生成 contracts/openapi.json
+cd ../web && npm run contract                  # 生成 src/api/schema.d.ts
+npm run check                                  # 类型必须过
+cd ../api && python -m pytest -q               # 测试必须绿
+```
 
-任何一步没做，前端类型就会和实现漂移。
+四步缺一，前后端就开始漂。
 
-## 规则与结算
+## 分工细节
 
-- 业务规则只写在 `app/domain/rules.py`，路由里不许内联 if 判断规则。
-- 结算只写在 `app/domain/settlement.py`。**创作者权重 25/15/12/10/8 已经是占总奖金池的百分比，不要再乘 0.7**（上一版在这里错过一次，总和变成 0.49）。
-- 结算输出只用比例，不出现金额；金额要等合作方定总额和发放方式。
+- 后端规范、规则口径、结算口径：见 `api/AGENTS.md`。
+- 前端原本的约定：见 `web/AGENTS.md`（原型作者写的，仍然有效）。
+- 前端来源与我们对它做的唯一改动：见 `web/PROVENANCE.md`。
 
-## 数据与隐私
+## 不要做的事
 
-- 公开接口（`/market`、`/rankings`、`/works`、`/works/{id}`）不得返回票数、金额、`rejectReason`、`haltedReason`。
-- 需要这些字段的只有后台接口，用 `WorkAdmin` 而不是 `Work`。
-- 活动侧不存账号密码、不存会话；`accountId` 只是对主站账号的引用。
-
-## 错误码
-
-- 业务错误一律 `raise invalid() / conflict() / forbidden() / not_found() / need_login() / closed()`，返回 `{ error: { code, message } }`。
-- message 是给用户看的中文，前端直接展示，不要写英文或内部术语。
-- 不要依赖 FastAPI 默认的 422 结构；参数模型故意放松校验，业务判断放在 rules 里，这样错误码才可控。
-
-## 测试
-
-- `tests/test_rules.py` 一条口径一个用例；`tests/test_settlement.py` 守住总账；`tests/test_api.py` 跑端到端链路。
-- 新增规则必须同时加用例；改时间口径的用例用 `set_clock()` 拨表，不要 sleep。
-- `conftest.py` 的 autouse fixture 会重置 store、runtime flags 和时钟，用例之间不要共享状态。
-
-## 部署红线
-
-- 内存存储阶段只能 `--workers 1`，多进程会各记一份账。
-- 系统时间必须准，锁仓/截止/放榜全靠它；本地联调用 `VIBE_CLOCK`，生产不许开。
-- `/media` 是本地盘，上线换 COS/OSS。
+- 不要在前端硬编码接口路径或字段名，一律走 `schema.d.ts` 生成的类型。
+- 不要在 `api/` 里读 `web/` 的文件，反之亦然；需要共享的东西放 `contracts/`。
+- 不要把票数、金额、审核字段加到公开接口的响应里。
+- 不要开多个 uvicorn worker（内存存储阶段）。

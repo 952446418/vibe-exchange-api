@@ -9,15 +9,14 @@ __pycache__/
 # 运行时产物
 var/
 *.log
+.vite-cache/
+node_modules/
+dist/
 
 # 环境变量
 .env
 .env.local
-
-# 旧 TS 骨架的依赖（归档目录里不用装）
-reference/fastify-spec/node_modules/
-node_modules/
-dist/
+!.env.example
 
 .DS_Store
 coverage/
