@@ -10,7 +10,8 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+import os
+from datetime import datetime, timezone
 
 from app.domain.clock import now as _now
 
@@ -24,6 +25,19 @@ RATIO = 0.6
 MIN_FLAGGED_ACCOUNTS = 4
 
 
+def enabled() -> bool:
+    """总开关：`VIBE_AUTOFUSE=0` 关掉自动停牌，只保留人工判断。
+
+    为什么要留这个开关：阈值是按「一批小号集中刷」的形态定的，正常活动里够保守；
+    但真出现热门作品被误伤（比如公司内网一群人同时投票），运营需要能立刻止血，
+    而不是等改代码发版。关掉后风控信号照旧记录，只是不再自动停牌。
+    """
+    raw = os.getenv("VIBE_AUTOFUSE")
+    if raw is None or not raw.strip():
+        return True
+    return raw.strip().lower() not in {"0", "false", "no", "off"}
+
+
 def _stamp(value: str) -> datetime:
     return datetime.fromisoformat(value.replace("Z", "+00:00"))
 
@@ -31,8 +45,15 @@ def _stamp(value: str) -> datetime:
 def evaluate(work_id: str, store, *, moment: datetime | None = None) -> tuple[bool, str]:
     """看这件作品最近的票是否异常，返回 (是否该停牌, 停牌原因)。"""
     moment = moment or _now()
+    since = (moment.timestamp() - WINDOW_SECONDS)
+    # 统一成 UTC 的 "...Z"：库里 created_at 就是这种字符串，混时区写会按字符串比错
+    since_iso = (
+        datetime.fromtimestamp(since, tz=timezone.utc).isoformat().replace("+00:00", "Z")
+    )
+    # 让数据库只吐窗口内的票：早先是把一件作品的全部历史拉回来在内存里筛，
+    # 活动后期热门作品上千票时，每次投票都要扫一遍，越投越慢（O(n²)）。
     recent = []
-    for inv in store.list_investments(work_id=work_id):
+    for inv in store.list_investments(work_id=work_id, since=since_iso):
         if inv.status != "valid":
             continue
         if (moment - _stamp(inv.createdAt)).total_seconds() > WINDOW_SECONDS:
@@ -58,6 +79,8 @@ def evaluate(work_id: str, store, *, moment: datetime | None = None) -> tuple[bo
 
 def apply(work_id: str, store) -> str | None:
     """命中就停牌，返回停牌原因；没命中返回 None。只处理「已上架」的作品。"""
+    if not enabled():
+        return None
     work = store.get_work(work_id)
     if work is None or work.status != "listed":
         return None

@@ -611,13 +611,19 @@ class Store:
         return record
 
     def list_investments(
-        self, *, work_id: str | None = None, account_id: str | None = None, limit: int = 2000
+        self,
+        *,
+        work_id: str | None = None,
+        account_id: str | None = None,
+        since: str | None = None,
+        limit: int = 2000,
     ) -> list[InvestmentRecord]:
         rows = [
             row
             for row in reversed(self.investments)
             if (not work_id or row.workId == work_id)
             and (not account_id or row.accountId == account_id)
+            and (not since or row.createdAt >= since)
         ]
         return rows[:limit]
 

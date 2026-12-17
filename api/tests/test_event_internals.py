@@ -287,3 +287,13 @@ def test_award_grants_ledger(client) -> None:
         f"{API}/admin/awards/not-exist", headers=ADMIN, json={"status": "sent"}
     )
     assert missing.status_code == 404
+
+
+def test_autofuse_kill_switch(client, monkeypatch) -> None:
+    """运营遇到误伤要能一键关掉自动停牌，而不是等改代码发版。"""
+    from app.domain import autofuse
+
+    monkeypatch.setenv("VIBE_AUTOFUSE", "0")
+    assert autofuse.apply("whatever", store=None) is None
+    monkeypatch.setenv("VIBE_AUTOFUSE", "1")
+    assert autofuse.enabled() is True

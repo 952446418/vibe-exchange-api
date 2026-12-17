@@ -1023,13 +1023,21 @@ class SqlStore:
             return self._investment(row) if row else None
 
     def list_investments(
-        self, *, work_id: str | None = None, account_id: str | None = None, limit: int = 2000
+        self,
+        *,
+        work_id: str | None = None,
+        account_id: str | None = None,
+        since: str | None = None,
+        limit: int = 2000,
     ) -> list[InvestmentRecord]:
+        """`since` 是给自动熔断用的时间下界：只取窗口内的票，别把整件作品的历史都拉回来。"""
         stmt = select(InvestmentRow).order_by(InvestmentRow.seq.desc())
         if work_id:
             stmt = stmt.where(InvestmentRow.work_id == work_id)
         if account_id:
             stmt = stmt.where(InvestmentRow.account_id == account_id)
+        if since:
+            stmt = stmt.where(InvestmentRow.created_at >= since)
         with db_session() as s:
             return [self._investment(row) for row in s.scalars(stmt.limit(limit)).all()]
 

@@ -99,3 +99,22 @@ def test_event_config_is_readable_and_writable(client) -> None:
     closed = client.post(f"{API}/share/intents", headers=auth("u-cfg"))
     assert closed.status_code == 409
     assert closed.json()["error"]["code"] == "EVENT_CLOSED"
+
+
+def test_rotating_secret_invalidates_issued_tokens(client, monkeypatch) -> None:
+    """轮换密钥等于一键踢掉所有在线运营，不用等 12 小时自然过期。"""
+    monkeypatch.setenv("VIBE_ADMIN_SECRET", SECRET)
+    token = client.post(f"{API}/admin/session", json={"secret": SECRET}).json()["data"]["token"]
+    header = {"Authorization": f"Bearer {token}"}
+    assert client.get(f"{API}/admin/reviews", headers=header).status_code == 200
+
+    monkeypatch.setenv("VIBE_ADMIN_SECRET", "rotated-by-someone-else")
+    assert client.get(f"{API}/admin/reviews", headers=header).status_code == 403
+
+
+def test_admin_ttl_is_configurable(client, monkeypatch) -> None:
+    monkeypatch.setenv("VIBE_ADMIN_SECRET", SECRET)
+    monkeypatch.setenv("VIBE_ADMIN_TTL_HOURS", "1")
+    data = client.post(f"{API}/admin/session", json={"secret": SECRET}).json()["data"]
+    payload = tokens.verify(data["token"])
+    assert 3500 <= payload["exp"] - payload["iat"] <= 3700

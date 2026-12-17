@@ -20,6 +20,8 @@ os.environ.setdefault("VIBE_STORE", "sql")
 os.environ.setdefault("DATABASE_URL", "sqlite+pysqlite:///:memory:")
 # 单测不要起后台快照循环：快照逻辑单独按函数测，不靠定时器
 os.environ.setdefault("VIBE_SNAPSHOT_ENABLED", "0")
+# 后台令牌带「运营密钥指纹」，测试里给一个固定密钥，免得每个用例都自己配
+os.environ.setdefault("VIBE_ADMIN_SECRET", "test-admin-secret")
 
 from app.config import runtime_flags  # noqa: E402
 from app.domain import params as params_domain  # noqa: E402

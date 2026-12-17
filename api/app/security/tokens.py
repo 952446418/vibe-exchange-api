@@ -23,6 +23,7 @@ from app.errors import need_login
 VERSION = "v1"
 DEFAULT_TTL = 12 * 3600
 MAX_TTL = 7 * 24 * 3600
+DEFAULT_ADMIN_TTL_HOURS = 12
 
 _DEV_SECRET = "dev-only-insecure-session-secret"
 
@@ -60,6 +61,29 @@ def assert_configured() -> str | None:
     return None
 
 
+def admin_kid() -> str:
+    """运营密钥的短指纹，写进后台令牌。
+
+    为什么要这一层：令牌本身 12 小时不可撤销，密钥一旦泄露或换了人，
+    旧令牌还能一直用到自然过期。把「签发时的密钥指纹」签进令牌，
+    轮换 VIBE_ADMIN_SECRET 就等于让所有旧令牌立刻作废，不用重启也不用黑名单。
+    """
+    raw = os.getenv("VIBE_ADMIN_SECRET", "").strip()
+    if not raw:
+        return ""
+    return hashlib.sha256(raw.encode()).hexdigest()[:10]
+
+
+def admin_ttl_seconds() -> int:
+    """后台令牌有效期：默认 12 小时，可用 VIBE_ADMIN_TTL_HOURS 缩短。"""
+    raw = os.getenv("VIBE_ADMIN_TTL_HOURS", "").strip()
+    try:
+        hours = float(raw) if raw else DEFAULT_ADMIN_TTL_HOURS
+    except ValueError:
+        hours = DEFAULT_ADMIN_TTL_HOURS
+    return max(300, min(int(hours * 3600), MAX_TTL))
+
+
 def _b64(raw: bytes) -> str:
     return base64.urlsafe_b64encode(raw).decode().rstrip("=")
 
@@ -94,8 +118,10 @@ def issue(
         "exp": now_ts + ttl,
         "ver": 1,
     }
-    if admin and name:
-        payload["adm_name"] = name.strip()[:24]
+    if admin:
+        payload["adm_kid"] = admin_kid()
+        if name:
+            payload["adm_name"] = name.strip()[:24]
     body = _b64(json.dumps(payload, separators=(",", ":"), sort_keys=True).encode())
     return f"{VERSION}.{body}.{_sign(body)}", payload["exp"]
 

@@ -135,7 +135,9 @@ def admin_session(payload: AdminLoginRequest, ctx: CtxDep) -> Envelope[AdminSess
     if not hmac.compare_digest(payload.secret, secret):
         raise invalid("运营密钥不正确", "BAD_ADMIN_SECRET")
     actor = (payload.name or "").strip()[:24] or None
-    token, expires_at = tokens.issue("admin", admin=True, name=actor)
+    token, expires_at = tokens.issue(
+        "admin", admin=True, name=actor, ttl=tokens.admin_ttl_seconds()
+    )
     _audit(
         ctx,
         admin=None,

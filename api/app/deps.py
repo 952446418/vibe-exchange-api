@@ -68,6 +68,10 @@ def _resolve(token: str, ctx) -> tuple[AccountRecord, bool]:
     account_id = str(payload["sub"])
     account = store.account(account_id, None, device_id=ctx.deviceId, ip_hash=ctx.ipHash)
     is_admin = bool(payload.get("adm"))
+    if is_admin:
+        expected = tokens.admin_kid()
+        if not expected or payload.get("adm_kid") != expected:
+            raise forbidden("后台令牌已失效（运营密钥已轮换），请重新登录")
     name = payload.get("adm_name")
     if is_admin and isinstance(name, str) and name.strip():
         # 后台令牌由多人共用一个密钥，署名挂在昵称上（统一前缀 admin/），_audit 直接读
