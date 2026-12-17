@@ -72,6 +72,16 @@ class WindowLimiter:
         bucket.append(stamp)
         return True, 0
 
+    def allowance(self, key: str, limit: int, window: int) -> tuple[bool, int]:
+        """按自定义 key 计数：给了 signup 这类不走 RULES 的场景用。"""
+        return self._allow(key, limit, window, time.monotonic())
+
+    def bump(self, key: str, window: int) -> int:
+        """只计数不拦截，返回当前窗口内的累计次数。"""
+        ok, _ = self._allow(key, 10**9, window, time.monotonic())
+        bucket = self._hits.get(key)
+        return len(bucket) if bucket else 0
+
     def hit(self, kind: str, *, account_id: str | None, ip_hash: str) -> None:
         """计数并校验；超限抛 429，带 Retry-After。"""
         rule = RULES.get(kind)
@@ -122,6 +132,27 @@ class RedisLimiter:
         count, _ = pipe.execute()
         retry = int(window - (time.time() % window)) + 1
         return int(count) <= limit, max(1, retry)
+
+    def allowance(self, key: str, limit: int, window: int) -> tuple[bool, int]:
+        try:
+            return self._allow(key, limit, window)
+        except Exception as exc:  # Redis 挂了：降级到进程内，别把注册流程卡死
+            if not self._degraded:
+                logger.warning("Redis 限流不可用，降级为进程内限流：%s", exc)
+                self._degraded = True
+            return self._fallback.allowance(key, limit, window)
+
+    def bump(self, key: str, window: int) -> int:
+        try:
+            slot = int(time.time() // window)
+            full = f"{self._prefix}{key}:{slot}"
+            pipe = self._client.pipeline()
+            pipe.incr(full, 1)
+            pipe.expire(full, window + 1)
+            count, _ = pipe.execute()
+            return int(count)
+        except Exception:
+            return self._fallback.bump(key, window)
 
     def hit(self, kind: str, *, account_id: str | None, ip_hash: str) -> None:
         rule = RULES.get(kind)

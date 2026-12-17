@@ -263,5 +263,21 @@ VIBE_CLOCK=2026-12-29T13:00:00+08:00 scripts/drill.sh   # 锁仓期：榜单隐�
 
 - `VIBE_IDENTITY_MODE=local` 时关闭主站票据入口（`POST /auth/sso` 直接 403），正式活动按这个配。
 - 密码规则：8–128 位，必须同时有字母和数字；邮箱不区分大小写，唯一索引兜底。
+### 开号限流（防批量薅初始票）
+
+每开一个号白送 300 票，光靠「登录 30 次/5 分钟」挡不住脚本，所以单列一层，按 IP / 网段 / 设备三维计数，
+额度全部走环境变量，开投当天要放宽不用改代码：
+
+| 维度 | 邮箱注册 | 游客一键进入 |
+|---|---|---|
+| 单 IP | `VIBE_SIGNUP_EMAIL_IP`（默认 10/时） | `VIBE_SIGNUP_GUEST_IP`（默认 20/时） |
+| 同网段 IPv4 /24 | `VIBE_SIGNUP_EMAIL_NET`（默认 40/时） | `VIBE_SIGNUP_GUEST_NET`（默认 60/时） |
+| 单设备 | `VIBE_SIGNUP_EMAIL_DEVICE`（默认 3/时） | `VIBE_SIGNUP_GUEST_DEVICE`（默认 3/时） |
+
+- 窗口 `VIBE_SIGNUP_WINDOW`（默认 3600 秒）；被拦回 429 + `Retry-After`，不会留半开的影子账号。
+- 每小时新开号超过 `VIBE_SIGNUP_ALERT_PER_HOUR`（默认 500）只打告警日志，不拦正常用户。
+- **IP 只认 `X-Real-IP` / `X-Forwarded-For` 最后一跳**：nginx 用 `$remote_addr` 覆盖写，客户端自己塞的假 IP 无效
+  （早期配置是 `$proxy_add_x_forwarded_for`，取第一跳就能被一个请求头绕过全部 IP 额度，已修）。
+
 - 主站 `activityTicket` 相关代码保留但默认不走，将来要接只要把 `VIBE_SSO_SECRET` 填上、模式改回 `both`。
 

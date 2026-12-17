@@ -47,6 +47,7 @@ from app.security import password as pwd
 from app.security import sso, tokens
 from app.security.context import CtxDep
 from app.security.ratelimit import limiter
+from app.security.signup import check_signup
 from app.security.risk import FLAG_LABELS, assess_registration
 from app.store import store
 
@@ -168,6 +169,9 @@ def auth_session(
             store.touch_user(account.accountId)
             return Envelope(data=_session(account))
 
+    check_signup(
+        "guest", ip_hash=ctx.ipHash, ip_subnet=ctx.ipSubnet, device_id=device_id
+    )
     flags = assess_registration(device_id=device_id, ip_hash=ctx.ipHash, store=store)
     account = store.ensure_user(
         nickname=f"投资人{uuid.uuid4().hex[:4]}",
@@ -295,6 +299,12 @@ def register(payload: RegisterRequest, ctx: CtxDep) -> Envelope[Session]:
         raise invalid("昵称至少 2 个字")
 
     device_id = (payload.deviceId or ctx.deviceId or "").strip()[:64] or None
+    check_signup(
+        "email" if email else "guest",
+        ip_hash=ctx.ipHash,
+        ip_subnet=ctx.ipSubnet,
+        device_id=device_id,
+    )
     flags = assess_registration(device_id=device_id, ip_hash=ctx.ipHash, store=store)
 
     account = store.ensure_user(
