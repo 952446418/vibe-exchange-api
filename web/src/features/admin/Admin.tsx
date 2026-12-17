@@ -261,14 +261,13 @@ function LiveWorks() {
   const listed = useLoad<{ items: WorkAdmin[]; total: number }>("/admin/works?status=listed");
   const halted = useLoad<{ items: WorkAdmin[]; total: number }>("/admin/works?status=halted");
   const [note, setNote] = useState("");
+  const [reason, setReason] = useState("运营停牌复核");
 
   async function toggle(workId: string, next: "listed" | "halted") {
-    const reason =
-      next === "halted" ? prompt("停牌原因（内部记录用）") ?? "运营停牌复核" : null;
     try {
       await call(`/admin/works/${workId}/status`, {
         method: "POST",
-        body: JSON.stringify({ status: next, reason }),
+        body: JSON.stringify({ status: next, reason: next === "halted" ? reason : null }),
       });
       setNote(next === "halted" ? "已停牌：停止注资、退出榜单与结算" : "已恢复上架");
       listed.reload();
@@ -284,6 +283,16 @@ function LiveWorks() {
       <p className={styles.hint}>
         停牌会立刻停止注资、退出榜单与结算，票不退；复核完点恢复就回榜。
       </p>
+      <div className={styles.row}>
+        <label>
+          停牌原因
+          <input
+            value={reason}
+            onChange={(e) => setReason(e.target.value)}
+            placeholder="写给自己看的，进审计"
+          />
+        </label>
+      </div>
       {note && <p className={styles.note}>{note}</p>}
       <ul className={styles.list}>
         {(listed.data?.items ?? []).map((work) => (
@@ -415,13 +424,18 @@ type UserRowItem = {
 function Users() {
   const users = useLoad<{ items: UserRowItem[]; total: number }>("/admin/users?limit=200");
   const [note, setNote] = useState("");
+  const [armed, setArmed] = useState<string | null>(null);
   if (users.error) return <Sect error={users.error} onRetry={users.reload} />;
   if (!users.data) return <p className={styles.hint}>加载中…</p>;
 
   async function toggle(row: UserRowItem) {
-    const next = row.status === "frozen" ? "active" : "frozen";
-    if (next === "frozen" && !confirm(`冻结 ${row.nickname}？冻结后不能再投票、写评语、投稿，已投的票保留。`))
+    if (row.status !== "frozen" && armed !== row.accountId) {
+      setArmed(row.accountId);
+      setNote(`再点一次确认冻结 ${row.nickname}：冻结后不能再投票、写评语、投稿，已投的票保留。`);
       return;
+    }
+    setArmed(null);
+    const next = row.status === "frozen" ? "active" : "frozen";
     try {
       await call(`/admin/users/${row.accountId}/status`, {
         method: "POST",
@@ -462,7 +476,11 @@ function Users() {
                 className={row.status === "frozen" ? "btn" : "btn alt"}
                 onClick={() => void toggle(row)}
               >
-                {row.status === "frozen" ? "解冻" : "冻结"}
+                {row.status === "frozen"
+                  ? "解冻"
+                  : armed === row.accountId
+                    ? "确认冻结"
+                    : "冻结"}
               </button>
             </div>
           </li>
