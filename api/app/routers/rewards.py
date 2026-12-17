@@ -2,13 +2,28 @@
 
 from __future__ import annotations
 
+import uuid
+
 from fastapi import APIRouter, Depends
 
 from app.config import event_config, runtime_flags
 from app.deps import API_PREFIX, ERROR_RESPONSES, AccountDep, require_event
+from app.domain.clock import iso, now
 from app.domain.rules import ensure_trading
-from app.errors import conflict
-from app.schemas import AwardItem, AwardWork, Awards, Envelope, InvestorReport, ShareClaimResult
+from app.errors import conflict, invalid
+from app.models import AuditRecord
+from app.schemas import (
+    AwardItem,
+    AwardWork,
+    Awards,
+    Envelope,
+    InvestorReport,
+    ShareClaimRequest,
+    ShareClaimResult,
+    ShareIntentResult,
+)
+from app.security.context import CtxDep
+from app.security.ratelimit import limiter
 from app.services import current_settlement
 from app.store import store
 
@@ -20,14 +35,19 @@ router = APIRouter(
 )
 
 
-@router.post("/share/claims", response_model=Envelope[ShareClaimResult], summary="领取今日分享奖励（每日最多 +3 张）")
-def claim_share(account: AccountDep) -> Envelope[ShareClaimResult]:
-    """原契约缺发钞入口，这是本仓库补的接口。
+@router.post(
+    "/share/intents",
+    response_model=Envelope[ShareIntentResult],
+    summary="生成分享凭证（24 小时内有效、一次性）",
+)
+def create_share_intent(account: AccountDep, ctx: CtxDep) -> Envelope[ShareIntentResult]:
+    """发钞前置：先拿凭证，真实分享后再核销。
 
-    上线前要接官网 share_events：校验「好友有效点击」再发，并把 share_event_id 落库去重。
-    现在只按「每人每自然日 3 次」封顶，防自己刷。
+    原实现是「调一次接口就发一张」，等于把发钞口直接暴露给脚本；
+    现在改成两段式，凭证绑定账号、24 小时过期、只能用一次。
     """
     ensure_trading()
+    limiter.hit("share", account_id=account.accountId, ip_hash=ctx.ipHash)
 
     used = store.share_claims_today(account.accountId)
     if used >= event_config.share_daily_bonus_limit:
@@ -35,8 +55,55 @@ def claim_share(account: AccountDep) -> Envelope[ShareClaimResult]:
             f"今天分享奖励已领满 {event_config.share_daily_bonus_limit} 张", "SHARE_LIMIT"
         )
 
+    intent = store.create_share_intent(account_id=account.accountId, ttl_seconds=24 * 3600)
+    code = f"LG-{account.accountId[-6:].upper()}"
+    return Envelope(
+        data=ShareIntentResult(
+            shareId=intent.intentId,
+            expiresAt=intent.expiresAt,
+            remainingToday=event_config.share_daily_bonus_limit - used,
+            link=f"https://linkgen.cc/vibe/?ref={code[3:]}&act={event_config.event_id}",
+        )
+    )
+
+
+@router.post(
+    "/share/claims",
+    response_model=Envelope[ShareClaimResult],
+    summary="核销分享凭证发钞（每日最多 +3 张）",
+)
+def claim_share(
+    payload: ShareClaimRequest, account: AccountDep, ctx: CtxDep
+) -> Envelope[ShareClaimResult]:
+    ensure_trading()
+    limiter.hit("share", account_id=account.accountId, ip_hash=ctx.ipHash)
+
+    used = store.share_claims_today(account.accountId)
+    if used >= event_config.share_daily_bonus_limit:
+        raise conflict(
+            f"今天分享奖励已领满 {event_config.share_daily_bonus_limit} 张", "SHARE_LIMIT"
+        )
+
+    intent = store.redeem_share_intent(payload.shareId.strip(), account.accountId)
+    if intent is None:
+        raise invalid("分享凭证无效、已使用或已过期", "SHARE_INTENT_INVALID")
+
     store.add_share_claim(account_id=account.accountId, notes=1)
     account.balance += event_config.note_value
+    store.add_audit(
+        AuditRecord(
+            auditId=str(uuid.uuid4()),
+            action="share.claim",
+            actorId=account.accountId,
+            target=intent.intentId,
+            outcome="ok",
+            ipHash=ctx.ipHash,
+            deviceId=ctx.deviceId,
+            userAgent=ctx.userAgent,
+            requestId=ctx.requestId,
+            createdAt=iso(now()),
+        )
+    )
     return Envelope(
         data=ShareClaimResult(
             granted=1,

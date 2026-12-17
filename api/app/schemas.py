@@ -230,6 +230,19 @@ class ShareClaimResult(BaseModel):
     balance: int
 
 
+class ShareIntentResult(BaseModel):
+    """分享凭证：先生成，再由前端在真实分享后核销。"""
+
+    shareId: str
+    expiresAt: str
+    remainingToday: int
+    link: str
+
+
+class ShareClaimRequest(BaseModel):
+    shareId: str = ""
+
+
 class UploadRequest(BaseModel):
     # 前端传 base64：{ data, type: "image" | "video" }
     data: str = ""
@@ -248,6 +261,57 @@ class Session(BaseModel):
     userId: str
     nickname: str
     balance: int
+    # 令牌过期时间（UTC），前端到期前主动续期
+    expiresAt: str | None = None
+
+
+class RegisterRequest(BaseModel):
+    """活动内自建账号：主站 SSR 缺位时用它把链路跑通。
+
+    接主站后这个接口保留为「兑换活动 token」的入口，body 换成主站 ticket。
+    """
+
+    nickname: str = ""
+    inviteCode: str = ""
+    deviceId: str | None = None
+
+
+# —— 风控与审计（后台）——
+
+
+class AuditRow(BaseModel):
+    auditId: str
+    action: str
+    actorId: str | None = None
+    target: str | None = None
+    outcome: Literal["ok", "rejected"]
+    detail: str | None = None
+    ipHash: str | None = None
+    deviceId: str | None = None
+    requestId: str | None = None
+    createdAt: str
+
+
+class AuditPage(BaseModel):
+    items: list[AuditRow]
+    total: int
+
+
+class RiskRow(BaseModel):
+    investmentId: str
+    accountId: str
+    workId: str
+    amount: int
+    status: Literal["valid", "excluded"]
+    flags: list[str]
+    ipHash: str | None = None
+    deviceId: str | None = None
+    createdAt: str
+
+
+class RiskPage(BaseModel):
+    items: list[RiskRow]
+    total: int
 
 
 # —— 收盘 ——
@@ -357,6 +421,10 @@ class EventPatchRequest(BaseModel):
     awardsPublished: bool | None = None
     headline: str | None = None
     pickOfTheDay: str | None = None
+
+
+class ExcludeInvestmentRequest(BaseModel):
+    reason: str | None = None
 
 
 class EventConfigOut(BaseModel):

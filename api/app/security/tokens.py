@@ -1,0 +1,108 @@
+"""活动会话令牌：HMAC-SHA256 签名，自带过期，客户端无法伪造。
+
+格式：`v1.<b64url(payload)>.<b64url(hmac)>`
+payload：`{"sub": accountId, "adm": bool, "iat": int, "exp": int, "ver": 1}`
+
+为什么不直接信 `Bearer dev:<id>`：那样任何人改一个字符串就能冒充任意账号投票，
+活动一开就能被刷穿。签名令牌把「谁是谁」这件事钉死在服务端密钥上。
+接主站后只是把「签发入口」换成主站校验，令牌格式与校验逻辑不动。
+"""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+import hmac
+import json
+import os
+import time
+from typing import Any
+
+from app.errors import need_login
+
+VERSION = "v1"
+DEFAULT_TTL = 12 * 3600
+MAX_TTL = 7 * 24 * 3600
+
+_DEV_SECRET = "dev-only-insecure-session-secret"
+
+
+def env_name() -> str:
+    return os.getenv("VIBE_ENV", "dev").strip().lower() or "dev"
+
+
+def is_prod() -> bool:
+    return env_name() in {"prod", "production"}
+
+
+def dev_tokens_allowed() -> bool:
+    """`dev:<accountId>` 只在开发/测试环境可用，生产必须关掉。"""
+    raw = os.getenv("VIBE_ALLOW_DEV_TOKENS")
+    if raw is not None and raw.strip():
+        return raw.strip().lower() in {"1", "true", "yes", "on"}
+    return not is_prod()
+
+
+def secret() -> bytes:
+    raw = os.getenv("VIBE_SESSION_SECRET", "").strip()
+    if raw:
+        return raw.encode()
+    if is_prod():
+        raise RuntimeError("生产环境必须配置 VIBE_SESSION_SECRET，否则令牌可被伪造")
+    return _DEV_SECRET.encode()
+
+
+def assert_configured() -> str | None:
+    """启动自检：返回需要打日志的告警，配置错误直接抛。"""
+    secret()
+    if dev_tokens_allowed():
+        return "VIBE_ALLOW_DEV_TOKENS 处于开启状态：任何人可用 dev:<id> 冒充账号，上线前必须关闭"
+    return None
+
+
+def _b64(raw: bytes) -> str:
+    return base64.urlsafe_b64encode(raw).decode().rstrip("=")
+
+
+def _unb64(text: str) -> bytes:
+    padding = "=" * (-len(text) % 4)
+    return base64.urlsafe_b64decode(text + padding)
+
+
+def _sign(payload: str) -> str:
+    return _b64(hmac.new(secret(), payload.encode(), hashlib.sha256).digest())
+
+
+def issue(account_id: str, *, admin: bool = False, ttl: int = DEFAULT_TTL) -> tuple[str, int]:
+    """签发令牌，返回 (token, 过期时间戳)。"""
+    now_ts = int(time.time())
+    ttl = max(60, min(int(ttl), MAX_TTL))
+    payload = {
+        "sub": account_id,
+        "adm": bool(admin),
+        "iat": now_ts,
+        "exp": now_ts + ttl,
+        "ver": 1,
+    }
+    body = _b64(json.dumps(payload, separators=(",", ":"), sort_keys=True).encode())
+    return f"{VERSION}.{body}.{_sign(body)}", payload["exp"]
+
+
+def verify(token: str) -> dict[str, Any]:
+    parts = token.split(".")
+    if len(parts) != 3 or parts[0] != VERSION:
+        raise need_login()
+    body, signature = parts[1], parts[2]
+    if not hmac.compare_digest(_sign(body), signature):
+        raise need_login()
+    try:
+        payload = json.loads(_unb64(body))
+    except (ValueError, json.JSONDecodeError):
+        raise need_login() from None
+    if not isinstance(payload, dict) or payload.get("ver") != 1:
+        raise need_login()
+    if int(payload.get("exp", 0)) <= int(time.time()):
+        raise need_login()
+    if not str(payload.get("sub") or "").strip():
+        raise need_login()
+    return payload

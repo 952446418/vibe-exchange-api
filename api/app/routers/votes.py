@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import uuid
+
 from fastapi import APIRouter, Depends
 
 from app.config import event_config
@@ -13,9 +15,13 @@ from app.domain.rules import (
     assert_reallocate,
     assert_refund_keeps_diversification,
 )
-from app.domain.clock import now
-from app.errors import invalid, not_found
+from app.domain.clock import iso, now
+from app.errors import forbidden, invalid, not_found
+from app.models import AuditRecord
 from app.schemas import Envelope, InvestRequest, InvestResult, ReallocateRequest, Wallet
+from app.security.context import CtxDep
+from app.security.ratelimit import limiter
+from app.security.risk import assess_invest
 from app.store import store
 
 router = APIRouter(
@@ -55,10 +61,15 @@ def invest(
     payload: InvestRequest,
     account: AccountDep,
     key: IdempotencyDep,
+    ctx: CtxDep,
 ) -> Envelope[InvestResult]:
     record = store.works.get(workId)
     if record is None:
         raise not_found("作品不存在")
+
+    limiter.hit("invest", account_id=account.accountId, ip_hash=ctx.ipHash)
+    if account.status == "frozen":
+        raise forbidden("账号因异常投票被暂停投票，请联系活动运营")
 
     # 幂等重放优先于业务校验：网络重试不该被「已投过」挡回去
     if key and key in store.idempotency:
@@ -83,13 +94,43 @@ def invest(
     )
 
     account.balance -= amount
-    store.add_investment(
+    flags = assess_invest(
+        account=account,
+        work_id=workId,
+        ip_hash=ctx.ipHash,
+        device_id=ctx.deviceId,
+        comment=comment,
+        store=store,
+    )
+    investment = store.add_investment(
         account_id=account.accountId,
         work_id=workId,
         amount=amount,
         comment=comment,
         idempotency_key=key,
+        ip_hash=ctx.ipHash,
+        device_id=ctx.device,
+        flags=flags,
     )
+    if flags:
+        # 只在命中信号时落审计，避免正常投票把审计表刷满
+        store.add_audit(
+            AuditRecord(
+                auditId=str(uuid.uuid4()),
+                action="invest.flagged",
+                actorId=account.accountId,
+                target=workId,
+                outcome="ok",
+                detail=", ".join(flags),
+                ipHash=ctx.ipHash,
+                deviceId=ctx.deviceId,
+                userAgent=ctx.userAgent,
+                requestId=ctx.requestId,
+                createdAt=iso(now()),
+            )
+        )
+        account.riskFlags = sorted(set(account.riskFlags) | set(flags))
+    _ = investment
 
     result = InvestResult(
         balance=account.balance,
@@ -116,7 +157,11 @@ def reallocate(
     payload: ReallocateRequest,
     account: AccountDep,
     key: IdempotencyDep,
+    ctx: CtxDep,
 ) -> Envelope[Wallet]:
+    limiter.hit("reallocate", account_id=account.accountId, ip_hash=ctx.ipHash)
+    if account.status == "frozen":
+        raise forbidden("账号因异常投票被暂停投票，请联系活动运营")
     if key and key in store.idempotency:
         cached = store.idempotency[key]
         if isinstance(cached, Wallet):

@@ -20,6 +20,8 @@ from fastapi import APIRouter, Depends
 from app.deps import API_PREFIX, ERROR_RESPONSES, require_event
 from app.errors import ApiError, invalid
 from app.schemas import Envelope, UploadRequest, UploadResult
+from app.security.context import CtxDep
+from app.security.ratelimit import limiter
 
 router = APIRouter(
     prefix=API_PREFIX,
@@ -61,7 +63,8 @@ def _sniff(blob: bytes, kind: str) -> str:
 
 
 @router.post("/uploads", response_model=Envelope[UploadResult], summary="上传封面或演示视频（base64）")
-def upload_asset(payload: UploadRequest) -> Envelope[UploadResult]:
+def upload_asset(payload: UploadRequest, ctx: CtxDep) -> Envelope[UploadResult]:
+    limiter.hit("upload", account_id=None, ip_hash=ctx.ipHash)
     kind = payload.type if payload.type in {"image", "video"} else "image"
     raw = payload.data.strip()
     if raw.startswith("data:"):

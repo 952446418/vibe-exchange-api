@@ -6,8 +6,10 @@ from fastapi import APIRouter, Depends
 
 from app.deps import API_PREFIX, ERROR_RESPONSES, AccountDep, IdempotencyDep, require_event
 from app.domain.rules import assert_comment
-from app.errors import not_found
+from app.errors import forbidden, not_found
 from app.schemas import CommentRequest, Envelope, ReviewCreated
+from app.security.context import CtxDep
+from app.security.ratelimit import limiter
 from app.store import store
 
 router = APIRouter(
@@ -23,8 +25,12 @@ def create_review(
     workId: str,
     payload: CommentRequest,
     account: AccountDep,
+    ctx: CtxDep,
     key: IdempotencyDep = None,
 ) -> Envelope[ReviewCreated]:
+    limiter.hit("review", account_id=account.accountId, ip_hash=ctx.ipHash)
+    if account.status == "frozen":
+        raise forbidden("账号因异常投票被暂停，请联系活动运营")
     if workId not in store.works:
         raise not_found("作品不存在")
     comment = payload.comment.strip()

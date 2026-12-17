@@ -6,16 +6,18 @@
 from __future__ import annotations
 
 import uuid
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from app.config import beijing_day, event_config
 from app.domain.clock import iso, now
 from app.models import (
     AccountRecord,
+    AuditRecord,
     FeedRecord,
     InvestmentRecord,
     ReviewRecord,
     ShareClaimRecord,
+    ShareIntentRecord,
     WorkRecord,
 )
 from app.schemas import Holding, PublicWorkStatus, ReviewRow, Work, WorkAdmin
@@ -61,6 +63,10 @@ class Store:
         self.reviews: list[ReviewRecord] = []
         self.feed: list[FeedRecord] = []
         self.share_claims: list[ShareClaimRecord] = []
+        self.share_intents: dict[str, ShareIntentRecord] = {}
+        self.audit: list[AuditRecord] = []
+        # 设备指纹 → 账号集合，用于查「一台设备开了几个号」
+        self.devices: dict[str, set[str]] = {}
         self.idempotency: dict[str, object] = {}
         self._seed()
 
@@ -87,7 +93,14 @@ class Store:
 
     # —— 账户 ——
 
-    def account(self, account_id: str, nickname: str | None = None) -> AccountRecord:
+    def account(
+        self,
+        account_id: str,
+        nickname: str | None = None,
+        *,
+        device_id: str | None = None,
+        ip_hash: str | None = None,
+    ) -> AccountRecord:
         record = self.accounts.get(account_id)
         if record is None:
             record = AccountRecord(
@@ -97,8 +110,49 @@ class Store:
                 balance=event_config.initial_notes * event_config.note_value,
                 reallocationsUsed=0,
                 createdAt=iso(now()),
+                deviceId=device_id,
+                ipHash=ip_hash,
             )
             self.accounts[account_id] = record
+            if device_id:
+                self.devices.setdefault(device_id, set()).add(account_id)
+        return record
+
+    def accounts_on_device(self, device_id: str) -> set[str]:
+        return set(self.devices.get(device_id, set()))
+
+    # —— 审计 ——
+
+    def add_audit(self, record: AuditRecord) -> AuditRecord:
+        self.audit.insert(0, record)
+        if len(self.audit) > 5000:
+            del self.audit[5000:]
+        return record
+
+    def audit_page(self, *, limit: int = 50, action: str | None = None) -> list[AuditRecord]:
+        rows = [row for row in self.audit if not action or row.action == action]
+        return rows[:limit]
+
+    # —— 分享发钞凭证 ——
+
+    def create_share_intent(self, *, account_id: str, ttl_seconds: int) -> ShareIntentRecord:
+        stamp = now()
+        record = ShareIntentRecord(
+            intentId=str(uuid.uuid4()),
+            accountId=account_id,
+            createdAt=iso(stamp),
+            expiresAt=iso(stamp + timedelta(seconds=ttl_seconds)),
+        )
+        self.share_intents[record.intentId] = record
+        return record
+
+    def redeem_share_intent(self, intent_id: str, account_id: str) -> ShareIntentRecord | None:
+        record = self.share_intents.get(intent_id)
+        if record is None or record.accountId != account_id or record.usedAt is not None:
+            return None
+        if record.expiresAt <= iso(now()):
+            return None
+        record.usedAt = iso(now())
         return record
 
     # —— 持仓 ——
@@ -139,6 +193,9 @@ class Store:
         amount: int,
         comment: str,
         idempotency_key: str | None = None,
+        ip_hash: str | None = None,
+        device_id: str | None = None,
+        flags: list[str] | None = None,
     ) -> InvestmentRecord:
         stamp = iso(now())
         record = InvestmentRecord(
@@ -150,6 +207,9 @@ class Store:
             status="valid",
             idempotencyKey=idempotency_key,
             createdAt=stamp,
+            ipHash=ip_hash,
+            deviceId=device_id,
+            flags=list(flags or []),
         )
         self.investments.append(record)
         self.set_holding(account_id, work_id, self.holding(account_id, work_id) + amount)

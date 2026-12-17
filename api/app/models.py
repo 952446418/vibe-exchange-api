@@ -45,6 +45,12 @@ class AccountRecord(BaseModel):
     balance: int = 0
     reallocationsUsed: int = 0
     createdAt: str
+    # 防小号：注册时的设备指纹与 IP 哈希（IP 只存哈希，不留明文）
+    deviceId: str | None = None
+    ipHash: str | None = None
+    # active=正常，frozen=命中风控暂停投票（金额保留，可人工解冻）
+    status: Literal["active", "frozen"] = "active"
+    riskFlags: list[str] = []
 
 
 class InvestmentRecord(BaseModel):
@@ -58,6 +64,10 @@ class InvestmentRecord(BaseModel):
     excludedReason: str | None = None
     idempotencyKey: str | None = None
     createdAt: str
+    # 防作弊：记录当时的来源与命中的可疑信号，结算时可整条剔除
+    ipHash: str | None = None
+    deviceId: str | None = None
+    flags: list[str] = []
 
 
 class ReviewRecord(BaseModel):
@@ -84,3 +94,29 @@ class FeedRecord(BaseModel):
     nickname: str
     avatarUrl: str | None = None
     createdAt: str
+
+
+class AuditRecord(BaseModel):
+    """所有敏感写操作的留痕：谁、在什么环境下、对什么做了什么。"""
+
+    auditId: str
+    action: str
+    actorId: str | None = None
+    target: str | None = None
+    outcome: Literal["ok", "rejected"] = "ok"
+    detail: str | None = None
+    ipHash: str | None = None
+    deviceId: str | None = None
+    userAgent: str | None = None
+    requestId: str | None = None
+    createdAt: str
+
+
+class ShareIntentRecord(BaseModel):
+    """分享发钞的一次性凭证：先生成、再核销，防止直接刷接口。"""
+
+    intentId: str
+    accountId: str
+    createdAt: str
+    expiresAt: str
+    usedAt: str | None = None

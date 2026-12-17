@@ -25,6 +25,8 @@ from app.schemas import (
     WorkReport,
 )
 from app.store import public_status, public_work, store
+from app.security.context import CtxDep
+from app.security.ratelimit import limiter
 
 router = APIRouter(
     prefix=API_PREFIX,
@@ -73,7 +75,11 @@ def create_work(
     payload: SubmitWorkRequest,
     account: AccountDep,
     key: IdempotencyDep,
+    ctx: CtxDep,
 ) -> Envelope[CreateWorkResult]:
+    limiter.hit("work", account_id=account.accountId, ip_hash=ctx.ipHash)
+    if account.status == "frozen":
+        raise forbidden("账号因异常投票被暂停，请联系活动运营")
     if key and key in store.idempotency:
         cached = store.idempotency[key]
         assert isinstance(cached, CreateWorkResult)
@@ -144,7 +150,10 @@ def get_work(workId: str) -> Envelope[Work]:
 
 
 @router.put("/works/{workId}", response_model=Envelope[EditWorkResult], summary="编辑作品（改后重新进审核）")
-def edit_work(workId: str, payload: EditWorkRequest, account: AccountDep) -> Envelope[EditWorkResult]:
+def edit_work(
+    workId: str, payload: EditWorkRequest, account: AccountDep, ctx: CtxDep
+) -> Envelope[EditWorkResult]:
+    limiter.hit("work", account_id=account.accountId, ip_hash=ctx.ipHash)
     record = store.works.get(workId)
     if record is None:
         raise not_found("作品不存在")

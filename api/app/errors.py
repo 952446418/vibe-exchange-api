@@ -13,6 +13,7 @@ class ApiError(Exception):
         self.code = code
         self.message = message
         self.status = status
+        self.retry_after: int | None = None
 
 
 def need_login() -> ApiError:
@@ -37,3 +38,10 @@ def conflict(message: str, code: str = "CONFLICT") -> ApiError:
 
 def closed(message: str = "本期活动已结束") -> ApiError:
     return ApiError("EVENT_CLOSED", message, 409)
+
+
+def rate_limited(retry_after: int, message: str = "") -> ApiError:
+    """限流。前端按 Retry-After 秒数退避，不要把秒数写进文案。"""
+    error = ApiError("RATE_LIMITED", message or f"操作太频繁，请 {retry_after} 秒后再试", 429)
+    error.retry_after = retry_after
+    return error

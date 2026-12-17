@@ -1,11 +1,10 @@
-"""公共依赖：活动校验、身份、幂等键。
+"""公共依赖：活动校验、身份、幂等键、请求上下文。
 
-身份目前只认 mock token（与前端联调用）：
-    Authorization: Bearer dev:<accountId>   → 以该 id 建号
-    Authorization: Bearer demo              → 演示投资人
-    Authorization: Bearer dev:admin         → 运营后台
-接主站后只替换 current_account 一个函数：拿主站 JWT / 一次性 ticket 验签，
-取 web_accounts.id 或 users.openid 作为 accountId，其余路由不动。
+身份解析顺序（生产）：
+1. 活动签发的签名 token（`v1.<payload>.<sig>`）→ 验签、校验过期、取 accountId
+2. 主站接入后：先验主站 ticket 再签发活动 token，本层不动
+3. `dev:<accountId>` / `demo` 只在非生产且 `VIBE_ALLOW_DEV_TOKENS` 打开时可用，
+   否则任何人都能改字符串冒充别人投票。生产启动会打告警并拒绝这类 token。
 """
 
 from __future__ import annotations
@@ -19,6 +18,8 @@ from app.config import EVENT_ID_ALIASES
 from app.errors import forbidden, need_login, not_found
 from app.models import AccountRecord
 from app.schemas import ErrorEnvelope
+from app.security import tokens
+from app.security.context import CtxDep
 from app.store.memory import store
 
 API_PREFIX = "/api/v1/events/{eventId}"
@@ -31,13 +32,14 @@ ERROR_RESPONSES: dict[int | str, dict] = {
     404: {"model": ErrorEnvelope, "description": "资源不存在"},
     409: {"model": ErrorEnvelope, "description": "状态冲突（重复投票、锁仓、已收盘等）"},
     422: {"model": ErrorEnvelope, "description": "参数结构不合法（已统一包装，不使用默认 422）"},
+    429: {"model": ErrorEnvelope, "description": "操作过于频繁，按 Retry-After 退避"},
 }
 
 DEMO_ACCOUNT_ID = "demo-investor"
 ADMIN_ACCOUNT_ID = "admin"
 
 bearer_scheme = HTTPBearer(
-    auto_error=False, description="主站登录态换来的活动 token（当前为 dev:<accountId>）"
+    auto_error=False, description="活动会话 token（v1.<payload>.<sig>）；开发环境兼容 dev:<accountId>"
 )
 
 
@@ -47,25 +49,46 @@ def require_event(eventId: str = Path(description="活动 id，vibe-2026")) -> s
     return eventId
 
 
-def current_account(
-    credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer_scheme)] = None,
-) -> AccountRecord:
-    token = credentials.credentials.strip() if credentials else ""
+def _resolve(token: str, ctx) -> tuple[AccountRecord, bool]:
     if not token:
         raise need_login()
-    if token == "demo":
-        return store.account(DEMO_ACCOUNT_ID, "演示投资人")
-    if token.startswith("dev:"):
-        account_id = token[4:].strip()
+
+    if token in {"demo"} or token.startswith("dev:"):
+        if not tokens.dev_tokens_allowed():
+            raise forbidden("开发用身份已关闭，请用活动会话 token")
+        account_id = DEMO_ACCOUNT_ID if token == "demo" else token[4:].strip()
         if not account_id:
             raise need_login()
-        return store.account(account_id)
-    # TODO(接主站): 验签主站 JWT / ticket，取 who.id 作为 accountId
-    raise need_login()
+        account = store.account(
+            account_id, None, device_id=ctx.deviceId, ip_hash=ctx.ipHash
+        )
+        return account, account_id == ADMIN_ACCOUNT_ID
+
+    payload = tokens.verify(token)
+    account_id = str(payload["sub"])
+    account = store.account(account_id, None, device_id=ctx.deviceId, ip_hash=ctx.ipHash)
+    return account, bool(payload.get("adm"))
 
 
-def admin_account(account: Annotated[AccountRecord, Depends(current_account)]) -> AccountRecord:
-    if account.accountId != ADMIN_ACCOUNT_ID:
+def current_identity(
+    ctx: CtxDep,
+    credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer_scheme)] = None,
+) -> tuple[AccountRecord, bool]:
+    token = credentials.credentials.strip() if credentials else ""
+    return _resolve(token, ctx)
+
+
+def current_account(
+    identity: Annotated[tuple[AccountRecord, bool], Depends(current_identity)],
+) -> AccountRecord:
+    return identity[0]
+
+
+def admin_account(
+    identity: Annotated[tuple[AccountRecord, bool], Depends(current_identity)],
+) -> AccountRecord:
+    account, is_admin = identity
+    if not is_admin:
         raise forbidden("需要运营后台权限")
     return account
 

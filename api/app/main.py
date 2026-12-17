@@ -20,6 +20,7 @@ from app.errors import ApiError
 from app.routers import all_routers
 from app.routers.uploads import MEDIA_DIR
 from app.schemas import Envelope, Health
+from app.security import tokens
 from app.trace import new_request_id
 
 logger = logging.getLogger("vibe.api")
@@ -37,11 +38,19 @@ DEFAULT_ORIGINS = (
     "http://localhost:5173",
 )
 
+JSON_BODY_LIMIT = 1 * 1024 * 1024
+UPLOAD_BODY_LIMIT = 8 * 1024 * 1024
+
 # 前端用 operations["getWork"]、Data<"getMarket"> 这类名字引用类型，
 # 所以 operationId 必须锁死成原契约那套，不能让 FastAPI 自动生成。
 OPERATION_IDS: dict[tuple[str, str], str] = {
     ("GET", "/health"): "health",
     ("POST", "/api/v1/events/{eventId}/auth/session"): "authSession",
+    ("POST", "/api/v1/events/{eventId}/auth/register"): "registerAccount",
+    ("POST", "/api/v1/events/{eventId}/share/intents"): "createShareIntent",
+    ("GET", "/api/v1/events/{eventId}/admin/audit"): "auditLog",
+    ("GET", "/api/v1/events/{eventId}/admin/risk"): "riskList",
+    ("POST", "/api/v1/events/{eventId}/admin/investments/{investmentId}/exclude"): "excludeInvestment",
     ("GET", "/api/v1/events/{eventId}/market"): "getMarket",
     ("GET", "/api/v1/events/{eventId}/feed"): "getFeed",
     ("GET", "/api/v1/events/{eventId}/rankings"): "getRankings",
@@ -81,6 +90,15 @@ def create_app() -> FastAPI:
         )
     logger.setLevel(os.getenv("LOG_LEVEL", "INFO").upper())
 
+    # 启动自检：生产没配密钥直接起不来；开着 dev token 就大声告警
+    try:
+        warning = tokens.assert_configured()
+    except RuntimeError as exc:
+        logger.error("启动自检失败：%s", exc)
+        raise
+    if warning:
+        logger.warning("⚠️  %s", warning)
+
     app = FastAPI(
         title="2026 Vibe 年度小赏 · 活动后端",
         version=__version__,
@@ -109,9 +127,11 @@ def create_app() -> FastAPI:
 
     @app.exception_handler(ApiError)
     async def handle_api_error(_: Request, exc: ApiError) -> JSONResponse:
+        headers = {"Retry-After": str(exc.retry_after)} if exc.retry_after else None
         return JSONResponse(
             status_code=exc.status,
             content={"error": {"code": exc.code, "message": exc.message}},
+            headers=headers,
         )
 
     @app.exception_handler(RequestValidationError)
@@ -136,6 +156,40 @@ def create_app() -> FastAPI:
             status_code=500,
             content={"error": {"code": "INTERNAL_ERROR", "message": "服务开小差了，请稍后重试"}},
         )
+
+    @app.middleware("http")
+    async def harden(request: Request, call_next):
+        """请求体上限 + 安全响应头。
+
+        富文本/HTML 一律不在这台服务上渲染，所以 CSP 收紧到 default-src 'none'，
+        静态媒体单独给 img/media 的 self 权限。
+        """
+        limit = UPLOAD_BODY_LIMIT if request.url.path.endswith("/uploads") else JSON_BODY_LIMIT
+        raw_length = request.headers.get("content-length", "")
+        if raw_length.isdigit() and int(raw_length) > limit:
+            return JSONResponse(
+                status_code=413,
+                content={
+                    "error": {
+                        "code": "PAYLOAD_TOO_LARGE",
+                        "message": f"请求体超过 {limit // (1024 * 1024)}MB 上限",
+                    }
+                },
+            )
+        response = await call_next(request)
+        response.headers.setdefault("X-Content-Type-Options", "nosniff")
+        response.headers.setdefault("Referrer-Policy", "no-referrer")
+        response.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
+        response.headers.setdefault("Cross-Origin-Resource-Policy", "same-site")
+        response.headers.setdefault(
+            "Permissions-Policy", "geolocation=(), microphone=(), camera=()"
+        )
+        if request.url.path.startswith("/media/"):
+            response.headers.setdefault(
+                "Content-Security-Policy",
+                "default-src 'none'; img-src 'self'; media-src 'self'; sandbox",
+            )
+        return response
 
     # —— 访问日志 ——
 

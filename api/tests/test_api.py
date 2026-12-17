@@ -6,10 +6,15 @@ import base64
 
 from app.config import runtime_flags
 from app.domain.clock import set_clock
+from app.security.tokens import verify
 from tests.conftest import API, LOCKED, auth
 
 ADMIN = auth("admin")
 PNG_BYTES = b"\x89PNG\r\n\x1a\n" + b"\x00" * 16
+
+
+def bearer(token: str) -> dict[str, str]:
+    return {"Authorization": f"Bearer {token}"}
 
 
 def test_health_reports_phase(client) -> None:
@@ -146,13 +151,39 @@ def test_single_holding_cannot_reallocate_to_cash(client) -> None:
     assert response.json()["error"]["code"] == "POLICY_DIVERSIFY"
 
 
+def _share_and_claim(client, account: str) -> dict:
+    """分享发钞改成两段式：先拿凭证，再核销。"""
+    intent = client.post(f"{API}/share/intents", headers=auth(account))
+    assert intent.status_code == 200, intent.text
+    share_id = intent.json()["data"]["shareId"]
+    claimed = client.post(
+        f"{API}/share/claims", headers=auth(account), json={"shareId": share_id}
+    )
+    return claimed
+
+
 def test_share_bonus_is_capped_daily(client) -> None:
     for _ in range(3):
-        response = client.post(f"{API}/share/claims", headers=auth("u-api-3"))
+        response = _share_and_claim(client, "u-api-3")
         assert response.status_code == 200, response.text
-    blocked = client.post(f"{API}/share/claims", headers=auth("u-api-3"))
+    blocked = client.post(f"{API}/share/intents", headers=auth("u-api-3"))
     assert blocked.status_code == 409
     assert blocked.json()["error"]["code"] == "SHARE_LIMIT"
+
+    # 同一张凭证不能重复核销
+    intent = client.post(f"{API}/share/intents", headers=auth("u-api-7"))
+    share_id = intent.json()["data"]["shareId"]
+    assert (
+        client.post(
+            f"{API}/share/claims", headers=auth("u-api-7"), json={"shareId": share_id}
+        ).status_code
+        == 200
+    )
+    replay = client.post(
+        f"{API}/share/claims", headers=auth("u-api-7"), json={"shareId": share_id}
+    )
+    assert replay.status_code == 400
+    assert replay.json()["error"]["code"] == "SHARE_INTENT_INVALID"
 
     wallet = client.get(f"{API}/wallet", headers=auth("u-api-3")).json()["data"]
     assert wallet["balance"] == 600  # 300 初始 + 3 张 × 100
@@ -249,13 +280,23 @@ def test_trading_switch_blocks_money_operations(client) -> None:
     assert invested.status_code == 409
     assert invested.json()["error"]["code"] == "EVENT_CLOSED"
 
-    claimed = client.post(f"{API}/share/claims", headers=auth("u-api-8"))
+    claimed = client.post(f"{API}/share/intents", headers=auth("u-api-8"))
     assert claimed.status_code == 409
+    assert claimed.json()["error"]["code"] == "EVENT_CLOSED"
 
 
-def test_session_returns_dev_token(client) -> None:
+def test_session_issues_signed_token(client) -> None:
     response = client.post(f"{API}/auth/session", headers=auth("u-session"), json={})
     assert response.status_code == 200, response.text
     data = response.json()["data"]
-    assert data["token"] == "dev:u-session"
+    # 不再是原样回显 dev token，而是签发的签名令牌
+    assert data["token"].startswith("v1.")
+    assert data["token"] != "dev:u-session"
+    assert verify(data["token"])["sub"] == "u-session"
     assert data["balance"] == 300
+    assert data["expiresAt"]
+
+    # 签发的令牌可以直接当身份用
+    wallet = client.get(f"{API}/wallet", headers=bearer(data["token"]))
+    assert wallet.status_code == 200
+    assert wallet.json()["data"]["balance"] == 300

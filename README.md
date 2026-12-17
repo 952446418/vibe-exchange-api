@@ -58,6 +58,27 @@ npm run check
 4. **前端那份 `schema.d.ts` 才是真实契约**：原型仓库里的 `contract.ts` 与它已经不一致（榜单、奖项结构差得较多），以 `schema.d.ts` 和页面实际取用的字段为准。榜单 `items` 只要 `rank/workId/number/title`，奖项是 `{prize, nickname, work?, detail?}` 的展示行，不是结算内部结构。
 
 
+## 安全与风控
+
+身份、限流、防小号、审计都已落在仓库里，设计说明见 `../安全与防作弊.md`（同目录资料夹）。
+
+| 环境变量 | 默认 | 作用 |
+| --- | --- | --- |
+| `VIBE_ENV` | `dev` | 置 `prod` 后强制要求密钥、关闭 dev token |
+| `VIBE_SESSION_SECRET` | 无 | token 签名密钥；`prod` 不配直接启动失败 |
+| `VIBE_ALLOW_DEV_TOKENS` | 非 prod 为 true | `Bearer dev:<id>` 是否可用；上线必须关 |
+| `VIBE_TRUST_PROXY` | `1` | 是否信 `X-Forwarded-For`（nginx 反代时开） |
+| `VIBE_REQUIRE_INVITE` | 关 | 开启后注册必须带白名单邀请码 |
+| `VIBE_INVITE_CODES` | 空 | 邀请码白名单，逗号分隔 |
+
+关键行为：
+
+- 身份是 HMAC 签名 token（12h 过期），不是可以用字符串冒充的 `dev:<id>`
+- 投票只标记可疑、不当场拦；命中 `DEVICE_CLUSTER` / `COPY_COMMENT` 等信号进 `GET /admin/risk`，可 `POST /admin/investments/{id}/exclude` 一键剔除（钱退回、票移出榜单）
+- 分享发钞两段式：`POST /share/intents` 拿凭证 → `POST /share/claims` 核销，同一张不能重放
+- 限流按动作分类，超限 `429` + `Retry-After`；**内存实现，多 worker 前必须换 Redis**
+- 后台每个改状态的写操作都进 `GET /admin/audit`
+
 ## 端口与路径
 
 | 项 | 值 |
@@ -85,6 +106,7 @@ location /media/       { proxy_pass http://127.0.0.1:4317; }
 - 公开接口不返回票数、金额、`rejectReason`、`haltedReason`。
 - 演示地址只收 http/https；`/media` 是本地盘，上线换 COS/OSS。
 - 前端视觉与交互代码来自原型，改动前先确认是否只在本地覆盖，避免无谓重写。
+- 生产必须 `VIBE_ENV=prod` + `VIBE_SESSION_SECRET`，且 `VIBE_ALLOW_DEV_TOKENS` 不能是开的——否则任何人都能冒充账号投票。
 
 ## 待确认（外部拍板，不阻塞主流程）
 
