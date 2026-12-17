@@ -26,6 +26,7 @@ export type MyWork = Data<"myWorks">[number];
 export type ReallocateResult = Data<"reallocate">;
 export type Market = Data<"getMarket">;
 export type Awards = Data<"getAwards">;
+export type RulesCopy = Data<"get_read_rules_copy">;
 export type CreateWorkInput = {
   title: string;
   description: string;
@@ -134,6 +135,8 @@ export const api = {
         params: { path, query: { board: "main" } },
       }),
     ),
+  // 规则文案不进 demo 兜底：静态预览里拿不到就用页面自带的默认文案，别让它白屏
+  rulesCopy: () => unwrap(client.GET(`${base}/rules/content`, { params: { path } })),
   awards: () => browserDemo ? Promise.resolve(browserDemo.awards()) : unwrap(client.GET(`${base}/awards`, { params: { path } })),
   work: (workId: string) =>
     browserDemo ? Promise.resolve(browserDemo.work(workId)) : unwrap(

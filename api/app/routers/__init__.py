@@ -2,7 +2,17 @@
 
 from fastapi import APIRouter
 
-from app.routers import admin, auth, market, reviews, rewards, uploads, votes, works
+from app.routers import (
+    admin,
+    auth,
+    market,
+    reviews,
+    rewards,
+    rulespage,
+    uploads,
+    votes,
+    works,
+)
 
 all_routers: list[APIRouter] = [
     auth.router,
@@ -11,6 +21,7 @@ all_routers: list[APIRouter] = [
     votes.router,
     reviews.router,
     rewards.router,
+    rulespage.router,
     admin.router,
     uploads.router,
 ]

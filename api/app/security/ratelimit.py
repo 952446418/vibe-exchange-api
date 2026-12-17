@@ -22,7 +22,7 @@ from dataclasses import dataclass
 
 from fastapi import HTTPException
 
-from app.errors import rate_limited
+from app.errors import ApiError, rate_limited
 
 logger = logging.getLogger("vibe.ratelimit")
 
@@ -49,6 +49,18 @@ RULES: dict[str, Rule] = {
 
 # 同一 IP 的总闸，防止换账号绕过单账号额度
 IP_RULE = Rule(600, 60, "同 IP 总请求")
+
+# 窗口固定在代码里（改窗口等于改口径，审计会对不上），次数由后台「限流额度」决定
+def _rules() -> dict[str, Rule]:
+    from app.domain import limits as limits_domain
+
+    live = limits_domain.current()
+    rules = {
+        kind: Rule(live.get(kind, rule.limit), rule.window, rule.label)
+        for kind, rule in RULES.items()
+    }
+    rules["ip_total"] = Rule(live.get("ipTotal", IP_RULE.limit), IP_RULE.window, IP_RULE.label)
+    return rules
 
 
 class WindowLimiter:
@@ -84,11 +96,13 @@ class WindowLimiter:
 
     def hit(self, kind: str, *, account_id: str | None, ip_hash: str) -> None:
         """计数并校验；超限抛 429，带 Retry-After。"""
-        rule = RULES.get(kind)
+        live = _rules()
+        rule = live.get(kind)
         if rule is None:
             return
         stamp = time.monotonic()
-        ok, retry = self._allow(f"ip:{ip_hash}", IP_RULE.limit, IP_RULE.window, stamp)
+        ip_rule = live["ip_total"]
+        ok, retry = self._allow(f"ip:{ip_hash}", ip_rule.limit, ip_rule.window, stamp)
         if not ok:
             raise rate_limited(retry, "请求过于频繁，请稍后再试")
         if account_id:
@@ -155,11 +169,13 @@ class RedisLimiter:
             return self._fallback.bump(key, window)
 
     def hit(self, kind: str, *, account_id: str | None, ip_hash: str) -> None:
-        rule = RULES.get(kind)
+        live = _rules()
+        rule = live.get(kind)
         if rule is None:
             return
         try:
-            ok, retry = self._allow(f"ip:{ip_hash}", IP_RULE.limit, IP_RULE.window)
+            ip_rule = live["ip_total"]
+            ok, retry = self._allow(f"ip:{ip_hash}", ip_rule.limit, ip_rule.window)
             if not ok:
                 raise rate_limited(retry, "请求过于频繁，请稍后再试")
             if account_id:
@@ -170,8 +186,9 @@ class RedisLimiter:
             ok, retry = self._allow(f"{kind}:ip:{ip_hash}", rule.limit, rule.window)
             if not ok:
                 raise rate_limited(retry, f"{rule.label}太频繁，请 {retry} 秒后再试")
-        except HTTPException:
-            raise  # 429 是正常业务结果，不能当故障降级
+        except (ApiError, HTTPException):
+            # 429 是正常业务结果，不能当「Redis 挂了」降级——降级会把额度翻成每 worker 一份
+            raise
         except Exception as exc:  # Redis 挂了：降级到进程内限流，不阻断投票
             if not self._degraded:
                 logger.warning("Redis 限流不可用，降级为进程内限流：%s", exc)

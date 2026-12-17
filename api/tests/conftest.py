@@ -25,7 +25,9 @@ os.environ.setdefault("VIBE_ADMIN_SECRET", "test-admin-secret")
 
 from app.config import runtime_flags  # noqa: E402
 from app.domain import awards as awards_domain  # noqa: E402
+from app.domain import limits as limits_domain  # noqa: E402
 from app.domain import params as params_domain  # noqa: E402
+from app.domain import rulecopy  # noqa: E402
 from app.domain import window as window_domain  # noqa: E402
 from app.domain.clock import set_clock  # noqa: E402
 from app.main import create_app  # noqa: E402
@@ -43,6 +45,8 @@ def clean_state():
     window_domain.invalidate()
     params_domain.invalidate()
     awards_domain.invalidate()
+    limits_domain.invalidate()
+    rulecopy.invalidate()
     limiter.reset()
     runtime_flags.reset()
     set_clock(VOTING)
@@ -55,6 +59,8 @@ def clean_state():
     window_domain.invalidate()
     params_domain.invalidate()
     awards_domain.invalidate()
+    limits_domain.invalidate()
+    rulecopy.invalidate()
     limiter.reset()
     runtime_flags.reset()
 

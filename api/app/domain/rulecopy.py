@@ -1,0 +1,208 @@
+"""公开规则页的文案：代码给默认值，运营后台可改，10 秒内生效。
+
+为什么文案值得做成可配：规则页是唯一对外承诺的地方，活动期间最容易变的就是
+「截止时间」「奖项名额」「防刷判罚」，每改一个标点就发一次版不现实。
+但也不能整页放开成富文本：网上挂 HTML 等于开了个 XSS 后门，所以这里只允许
+**结构化纯文本**（时间线条目、键值条目、句子列表），前端按固定版式渲染。
+
+结构刻意和前端版式对齐：
+- `timeline`：时间线三条信息（时间 / 阶段 / 说明）
+- `voting` / `fairPlay`：两列定义列表
+- `settlement` / `privacy`：句子列表
+
+数量上限按页面能承载的排版给：超过就截断，避免有人塞 200 条把页面撑坏。
+"""
+
+from __future__ import annotations
+
+import json
+import time
+
+from app.store import store
+
+SETTINGS_KEY = "rulesCopy"
+_TTL = 10.0
+_cache: tuple[float, dict[str, object]] | None = None
+
+MAX_ITEMS = 12
+MAX_SENTENCES = 10
+
+DEFAULTS: dict[str, object] = {
+    "lead": (
+        "一句话：拿百元大钞投你看好的 AI 作品，收盘按有效票数结算奖金；"
+        "算力体验（TokenPay）是另一套系统，不折算成票。"
+    ),
+    "note": (
+        "异常只标记、不当场拦截——正常用户也可能命中（比如同事共用一台电脑）。"
+        "命中的票进后台复核，结算时按有效票计算。"
+    ),
+    "timeline": [
+        {"when": "12.15 – 12.20", "title": "官宣与挂牌", "detail": "作品征集与接入引导，运营按日推「今日潜力股」"},
+        {"when": "12.21 – 12.27", "title": "公开投票", "detail": "每日 12:00 午间大盘播报，投票与改投开放"},
+        {"when": "12.28 – 12.30", "title": "封榜锁仓", "detail": "隐藏排名，禁止改投，仍可投新票"},
+        {"when": "12.31", "title": "收盘结算", "detail": "剔除异常票后按有效票数定榜，公布 Vibe 王 Top 5 与最佳投资人"},
+        {"when": "2027.1.9", "title": "北京颁奖", "detail": "Top 5 现场 Demo 与自由试玩"},
+    ],
+    "voting": [
+        {"key": "开局额度", "value": "登录即领 3 张百元大钞，每张 100 票；虚拟计票，不可提现、不可交易"},
+        {"key": "分享加钞", "value": "分享专属活动页，好友有效点击后每日最多再领 3 张，不设签到"},
+        {"key": "每投必评", "value": "每次投票或改投都要写不少于 8 字的真实体验评语"},
+        {"key": "同一作品", "value": "同一件作品只能投一次，想加注请投给其他作品"},
+        {"key": "分散原则", "value": "余额花到 0 之前，必须已投过至少 2 件不同作品"},
+        {"key": "改投上限", "value": "最多改投 3 次；12.28 起锁仓，禁止改投但仍可投新票"},
+        {"key": "自投限制", "value": "创作者不能给自己的作品注资"},
+        {"key": "截止作废", "value": "12.30 24:00 截止，未投出的百元大钞作废"},
+    ],
+    "fairPlay": [
+        {"key": "同设备多号", "value": "同一台设备上的其他账号也投过同一件作品，该票标记待复核"},
+        {"key": "同 IP 聚集", "value": "同一 IP 下有 3 个以上账号投同一件作品，该票标记待复核"},
+        {"key": "评语雷同", "value": "评语与其他账号高度重复（去标点后比对），标记待复核"},
+        {"key": "新号突击", "value": "注册 15 分钟内开始投票、或 10 分钟内连投 3 件以上，标记待复核"},
+        {"key": "自动熔断", "value": "某件作品近 30 分钟内的票有六成以上命中上述信号，自动停牌「异动停牌复核中」"},
+        {"key": "人工复核", "value": "运营逐条判定：有效保留、无效剔除并把本金退回投票人"},
+        {"key": "分享防刷", "value": "分享凭证一次一用、当天累计上限，同一账号重复领不了"},
+    ],
+    "settlement": [
+        "活动中不公开具体票数、金额与热度；12.28–12.30 隐藏排名，12.31 统一揭晓。",
+        "创作者奖金池占总池 70%，Top 1–5 权重 25 / 15 / 12 / 10 / 8。",
+        "投资人奖金池占总池 30%，按 Top 5 名次子池 40 / 30 / 15 / 10 / 5，再按个人对各作品的有效票占比分配。",
+        "奖项：「2026 年度 Vibe 王」Top 5、「2026 最佳投资人」、「2026 Token 老吃家」。",
+    ],
+    "privacy": [
+        "活动账号用邮箱注册登录，也可先用游客身份参与，之后在「我的」补邮箱密码升格为正式账号。",
+        "反作弊只保存 IP 的哈希与设备指纹，不留明文 IP。",
+        "后台所有敏感操作都留审计：谁、什么时候、做了什么，可导出核对。",
+    ],
+}
+
+
+def defaults() -> dict[str, object]:
+    """深拷贝一份默认文案，避免调用方改到模块常量。"""
+    return json.loads(json.dumps(DEFAULTS, ensure_ascii=False))
+
+
+def _clean(data: object) -> dict[str, object] | None:
+    if not isinstance(data, dict):
+        return None
+    base = defaults()
+
+    lead = data.get("lead", base["lead"])
+    note = data.get("note", base["note"])
+    if not isinstance(lead, str) or not isinstance(note, str):
+        return None
+
+    def pairs(name: str) -> list[dict[str, str]] | None:
+        raw = data.get(name, base[name])
+        if not isinstance(raw, list) or not raw:
+            return None
+        rows: list[dict[str, str]] = []
+        for item in raw[:MAX_ITEMS]:
+            if not isinstance(item, dict):
+                return None
+            key = str(item.get("key", "")).strip()
+            value = str(item.get("value", "")).strip()
+            if not key or not value:
+                return None
+            rows.append({"key": key[:40], "value": value[:400]})
+        return rows
+
+    def timeline() -> list[dict[str, str]] | None:
+        raw = data.get("timeline", base["timeline"])
+        if not isinstance(raw, list) or not raw:
+            return None
+        rows: list[dict[str, str]] = []
+        for item in raw[:MAX_ITEMS]:
+            if not isinstance(item, dict):
+                return None
+            when = str(item.get("when", "")).strip()
+            title = str(item.get("title", "")).strip()
+            detail = str(item.get("detail", "")).strip()
+            if not when or not title:
+                return None
+            rows.append({"when": when[:40], "title": title[:40], "detail": detail[:400]})
+        return rows
+
+    def sentences(name: str) -> list[str] | None:
+        raw = data.get(name, base[name])
+        if not isinstance(raw, list) or not raw:
+            return None
+        rows = [str(item).strip()[:400] for item in raw[:MAX_SENTENCES] if str(item).strip()]
+        return rows or None
+
+    voting = pairs("voting")
+    fair_play = pairs("fairPlay")
+    settle = sentences("settlement")
+    privacy = sentences("privacy")
+    line = timeline()
+    if not (voting and fair_play and settle and privacy and line):
+        return None
+
+    return {
+        "lead": lead[:400],
+        "note": note[:400],
+        "timeline": line,
+        "voting": voting,
+        "fairPlay": fair_play,
+        "settlement": settle,
+        "privacy": privacy,
+    }
+
+
+def _read_raw() -> str | None:
+    try:
+        return store.get_setting(SETTINGS_KEY)
+    except Exception:  # noqa: BLE001 - 读不到就用默认文案，规则页不能白屏
+        return None
+
+
+def _load() -> dict[str, object]:
+    raw = _read_raw()
+    if not raw:
+        return defaults()
+    try:
+        cleaned = _clean(json.loads(raw))
+    except ValueError:
+        return defaults()
+    return cleaned or defaults()
+
+
+def current() -> dict[str, object]:
+    global _cache
+    if _cache is not None and time.monotonic() - _cache[0] < _TTL:
+        return json.loads(json.dumps(_cache[1], ensure_ascii=False))
+    value = _load()
+    _cache = (time.monotonic(), value)
+    return json.loads(json.dumps(value, ensure_ascii=False))
+
+
+def overridden() -> bool:
+    return bool(_read_raw())
+
+
+def apply(changes: dict[str, object | None]) -> dict[str, object]:
+    merged = current()
+    for name, value in changes.items():
+        if name not in DEFAULTS:
+            raise KeyError(name)
+        merged[name] = defaults()[name] if value is None else value
+    cleaned = _clean(merged)
+    if cleaned is None:
+        raise ValueError("文案不合法：时间线要「时间+阶段」，条目要「名字+说明」，且不能留空")
+    store.put_setting(
+        SETTINGS_KEY, json.dumps(cleaned, ensure_ascii=False, sort_keys=True)
+    )
+    global _cache
+    _cache = None
+    return cleaned
+
+
+def reset() -> dict[str, object]:
+    store.delete_setting(SETTINGS_KEY)
+    global _cache
+    _cache = None
+    return current()
+
+
+def invalidate() -> None:
+    global _cache
+    _cache = None

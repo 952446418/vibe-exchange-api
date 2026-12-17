@@ -673,6 +673,62 @@ class EventParamsPatch(BaseModel):
     reset: bool = Field(default=False, description="为 true 时清掉全部覆盖，回落到 env 默认")
 
 
+class RulesTimelineItem(BaseModel):
+    when: str = Field(max_length=40, description="时间范围，如 12.21 – 12.27")
+    title: str = Field(max_length=40, description="阶段名")
+    detail: str = Field(max_length=400, description="这一阶段发生什么")
+
+
+class RulesPair(BaseModel):
+    key: str = Field(max_length=40, description="条目名，如「同一作品」")
+    value: str = Field(max_length=400, description="条目说明")
+
+
+class RulesCopy(BaseModel):
+    """公开规则页文案。后台可改，前端整页按这份渲染。"""
+
+    lead: str = Field(max_length=400, description="首页一句话总纲")
+    note: str = Field(max_length=400, description="防刷段的说明")
+    timeline: list[RulesTimelineItem] = Field(description="时间线，按展示顺序")
+    voting: list[RulesPair] = Field(description="投票规则条目")
+    fairPlay: list[RulesPair] = Field(description="防刷与判罚标准条目")
+    settlement: list[str] = Field(description="榜单与结算，一条一句")
+    privacy: list[str] = Field(description="隐私与数据，一条一句")
+    overridden: bool = Field(description="是否有后台覆盖")
+    defaults: dict[str, object] = Field(description="代码里的默认文案，便于回滚对比")
+
+
+class RulesCopyPatch(BaseModel):
+    """只提交要改的块；reset=true 全部回落默认。"""
+
+    lead: str | None = Field(default=None, max_length=400)
+    note: str | None = Field(default=None, max_length=400)
+    timeline: list[RulesTimelineItem] | None = None
+    voting: list[RulesPair] | None = None
+    fairPlay: list[RulesPair] | None = None
+    settlement: list[str] | None = None
+    privacy: list[str] | None = None
+    reset: bool = Field(default=False, description="为 true 时清掉覆盖，回落到默认文案")
+
+
+class LimitsConfigOut(BaseModel):
+    """接口限流额度：后台可改，改完 10 秒内生效。窗口固定在代码里，这里只有次数。"""
+
+    limits: dict[str, int] = Field(description="各动作在当前窗口内的允许次数")
+    windows: dict[str, int] = Field(description="各动作的窗口秒数（只读，代码固定）")
+    overridden: bool = Field(description="是否有后台覆盖")
+    defaults: dict[str, int] = Field(description="代码里的默认次数，便于回滚对比")
+
+
+class LimitsConfigPatch(BaseModel):
+    """只提交要改的键；值为 null 表示该键回落到默认。"""
+
+    limits: dict[str, int | None] = Field(
+        default_factory=dict, description="键名见 GET 返回的 limits 字段"
+    )
+    reset: bool = Field(default=False, description="为 true 时全部回落默认")
+
+
 class AwardsConfigOut(BaseModel):
     """奖池与分配口径：后台可配，结算预览与导出都用这一份。"""
 

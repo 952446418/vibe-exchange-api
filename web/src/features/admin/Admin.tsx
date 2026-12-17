@@ -58,6 +58,7 @@ type Tab =
   | "awards"
   | "ops"
   | "settle"
+  | "copy"
   | "audit";
 const tabs: [Tab, string][] = [
   ["review", "作品审核"],
@@ -67,6 +68,7 @@ const tabs: [Tab, string][] = [
   ["awards", "发奖台账"],
   ["ops", "播报与评语"],
   ["settle", "结算与快照"],
+  ["copy", "规则与限流"],
   ["audit", "审计流水"],
 ];
 
@@ -160,6 +162,7 @@ export function AdminPage() {
       {tab === "awards" && <Awards />}
       {tab === "ops" && <Ops />}
       {tab === "settle" && <Settle />}
+      {tab === "copy" && <CopyAndLimits />}
       {tab === "audit" && <Audit />}
     </div>
   );
@@ -1320,6 +1323,354 @@ function Audit() {
         </tbody>
       </table>
     </Sect>
+  );
+}
+
+type RulesCopyData = {
+  lead: string;
+  note: string;
+  timeline: { when: string; title: string; detail: string }[];
+  voting: { key: string; value: string }[];
+  fairPlay: { key: string; value: string }[];
+  settlement: string[];
+  privacy: string[];
+  overridden: boolean;
+  defaults: Record<string, unknown>;
+};
+
+type LimitsData = {
+  limits: Record<string, number>;
+  windows: Record<string, number>;
+  overridden: boolean;
+  defaults: Record<string, number>;
+};
+
+// 额度键 → 人话。键名和后端 domain/limits.py 的 FIELDS 一一对应
+const LIMIT_LABELS: [string, string][] = [
+  ["read", "浏览接口"],
+  ["auth", "登录 / 注册"],
+  ["invest", "投票下单"],
+  ["reallocate", "改投 / 调仓"],
+  ["review", "写评语"],
+  ["work", "新建 / 改作品"],
+  ["upload", "上传素材"],
+  ["share", "分享领钞"],
+  ["admin", "后台请求"],
+  ["ipTotal", "同 IP 总请求（跨账号总闸）"],
+  ["signupEmailIp", "开号 · 邮箱 · 同 IP"],
+  ["signupEmailNet", "开号 · 邮箱 · 同网段"],
+  ["signupEmailDevice", "开号 · 邮箱 · 同设备"],
+  ["signupGuestIp", "开号 · 游客 · 同 IP"],
+  ["signupGuestNet", "开号 · 游客 · 同网段"],
+  ["signupGuestDevice", "开号 · 游客 · 同设备"],
+  ["signupAlertPerHour", "全站每小时新号告警线"],
+];
+
+/**
+ * 规则与限流：两件「活动期间一定会变」的事放一页。
+ *
+ * 规则文案只开放结构化纯文本（时间线 / 两组键值 / 两组句子），不接受 HTML——
+ * 一旦允许富文本，规则页就变成一个公开的注入点。
+ * 限流只调次数不调窗口：窗口变了，事后拿审计复盘就对不上口径。
+ */
+function CopyAndLimits() {
+  const copy = useLoad<RulesCopyData>("/admin/rules-copy");
+  const limits = useLoad<LimitsData>("/admin/limits");
+  const [form, setForm] = useState<RulesCopyData | null>(null);
+  const [numbers, setNumbers] = useState<Record<string, string> | null>(null);
+  const [note, setNote] = useState("");
+
+  useEffect(() => {
+    if (copy.data && !form) setForm(JSON.parse(JSON.stringify(copy.data)));
+  }, [copy.data, form]);
+
+  useEffect(() => {
+    if (limits.data && !numbers)
+      setNumbers(
+        Object.fromEntries(
+          Object.entries(limits.data.limits).map(([key, value]) => [key, String(value)]),
+        ),
+      );
+  }, [limits.data, numbers]);
+
+  function edit(patch: Partial<RulesCopyData>) {
+    setForm((prev) => (prev ? { ...prev, ...patch } : prev));
+  }
+
+  async function saveCopy(reset = false) {
+    if (!form) return;
+    try {
+      await call("/admin/rules-copy", {
+        method: "PATCH",
+        body: JSON.stringify(
+          reset
+            ? { reset: true }
+            : {
+                lead: form.lead,
+                note: form.note,
+                timeline: form.timeline,
+                voting: form.voting,
+                fairPlay: form.fairPlay,
+                settlement: form.settlement,
+                privacy: form.privacy,
+              },
+        ),
+      });
+      setForm(null);
+      copy.reload();
+      setNote(reset ? "已回滚到默认文案" : "已保存，规则页 10 秒内生效");
+    } catch (e) {
+      setNote(e instanceof Error ? e.message : "保存失败");
+    }
+  }
+
+  async function saveLimits(reset = false) {
+    if (!numbers) return;
+    try {
+      await call("/admin/limits", {
+        method: "PATCH",
+        body: JSON.stringify(
+          reset
+            ? { reset: true }
+            : {
+                limits: Object.fromEntries(
+                  Object.entries(numbers).map(([key, value]) => [key, Number(value)]),
+                ),
+              },
+        ),
+      });
+      setNumbers(null);
+      limits.reload();
+      setNote(reset ? "限流额度已回滚默认" : "已保存，10 秒内按新额度计数");
+    } catch (e) {
+      setNote(e instanceof Error ? e.message : "保存失败");
+    }
+  }
+
+  if (copy.error || limits.error) {
+    const error = copy.error || limits.error;
+    return (
+      <Sect
+        error={error}
+        onRetry={() => {
+          copy.reload();
+          limits.reload();
+        }}
+      />
+    );
+  }
+  if (!form || !numbers) return <Sect>读取中…</Sect>;
+
+  return (
+    <>
+      <Sect>
+        <h2>规则页文案</h2>
+        <p className={styles.hint}>
+          改完点保存，规则页 10 秒内生效。只收纯文本，不认 HTML；上线后改这几块不用发版。
+          {copy.data?.overridden && <b> 当前是改过的版本。</b>}
+        </p>
+        {note && <p className={styles.note}>{note}</p>}
+
+        <div className={styles.block}>
+          <h3>总纲与防刷说明</h3>
+          <textarea
+            rows={2}
+            value={form.lead}
+            onChange={(e) => edit({ lead: e.target.value })}
+          />
+          <textarea
+            rows={2}
+            value={form.note}
+            onChange={(e) => edit({ note: e.target.value })}
+          />
+        </div>
+
+        <div className={styles.block}>
+          <h3>时间线</h3>
+          {form.timeline.map((row, index) => (
+            <div className={styles.row} key={index}>
+              <input
+                value={row.when}
+                placeholder="时间"
+                onChange={(e) =>
+                  edit({
+                    timeline: form.timeline.map((item, i) =>
+                      i === index ? { ...item, when: e.target.value } : item,
+                    ),
+                  })
+                }
+              />
+              <input
+                value={row.title}
+                placeholder="阶段"
+                onChange={(e) =>
+                  edit({
+                    timeline: form.timeline.map((item, i) =>
+                      i === index ? { ...item, title: e.target.value } : item,
+                    ),
+                  })
+                }
+              />
+              <input
+                value={row.detail}
+                placeholder="说明"
+                onChange={(e) =>
+                  edit({
+                    timeline: form.timeline.map((item, i) =>
+                      i === index ? { ...item, detail: e.target.value } : item,
+                    ),
+                  })
+                }
+              />
+              <button
+                className="btn alt"
+                onClick={() =>
+                  edit({ timeline: form.timeline.filter((_, i) => i !== index) })
+                }
+              >
+                删
+              </button>
+            </div>
+          ))}
+          <button
+            className="btn alt"
+            onClick={() =>
+              edit({
+                timeline: [...form.timeline, { when: "", title: "", detail: "" }],
+              })
+            }
+          >
+            加一条
+          </button>
+        </div>
+
+        {(
+          [
+            ["投票规则", "voting"],
+            ["防刷与判罚标准", "fairPlay"],
+          ] as const
+        ).map(([label, key]) => (
+          <div className={styles.block} key={key}>
+            <h3>{label}</h3>
+            {form[key].map((row, index) => (
+              <div className={styles.row} key={index}>
+                <input
+                  value={row.key}
+                  placeholder="条目名"
+                  onChange={(e) =>
+                    edit({
+                      [key]: form[key].map((item, i) =>
+                        i === index ? { ...item, key: e.target.value } : item,
+                      ),
+                    } as Partial<RulesCopyData>)
+                  }
+                />
+                <input
+                  value={row.value}
+                  placeholder="说明"
+                  onChange={(e) =>
+                    edit({
+                      [key]: form[key].map((item, i) =>
+                        i === index ? { ...item, value: e.target.value } : item,
+                      ),
+                    } as Partial<RulesCopyData>)
+                  }
+                />
+                <button
+                  className="btn alt"
+                  onClick={() =>
+                    edit({
+                      [key]: form[key].filter((_, i) => i !== index),
+                    } as Partial<RulesCopyData>)
+                  }
+                >
+                  删
+                </button>
+              </div>
+            ))}
+            <button
+              className="btn alt"
+              onClick={() =>
+                edit({
+                  [key]: [...form[key], { key: "", value: "" }],
+                } as Partial<RulesCopyData>)
+              }
+            >
+              加一条
+            </button>
+          </div>
+        ))}
+
+        <div className={styles.block}>
+          <h3>榜单与结算（一行一条）</h3>
+          <textarea
+            rows={5}
+            value={form.settlement.join("\n")}
+            onChange={(e) => edit({ settlement: e.target.value.split("\n") })}
+          />
+          <h3>隐私与数据（一行一条）</h3>
+          <textarea
+            rows={4}
+            value={form.privacy.join("\n")}
+            onChange={(e) => edit({ privacy: e.target.value.split("\n") })}
+          />
+        </div>
+
+        <div className={styles.row}>
+          <button className="btn" onClick={() => void saveCopy()}>
+            保存文案
+          </button>
+          <button className="btn alt" onClick={() => void saveCopy(true)}>
+            回滚默认
+          </button>
+        </div>
+      </Sect>
+
+      <Sect>
+        <h2>接口限流额度</h2>
+        <p className={styles.hint}>
+          窗口固定在代码里（右列显示，别处改不了），这里只调次数。保存后 10 秒内生效，
+          不用重启；改坏了点「回滚默认」。
+          {limits.data?.overridden && <b> 当前是改过的版本。</b>}
+        </p>
+        <table className={styles.table}>
+          <thead>
+            <tr>
+              <th>动作</th>
+              <th>窗口</th>
+              <th>次数上限</th>
+              <th>默认</th>
+            </tr>
+          </thead>
+          <tbody>
+            {LIMIT_LABELS.filter(([key]) => key in numbers).map(([key, label]) => (
+              <tr key={key}>
+                <td>{label}</td>
+                <td>{limits.data?.windows[key] ?? "—"} 秒</td>
+                <td>
+                  <input
+                    inputMode="numeric"
+                    value={numbers[key] ?? ""}
+                    onChange={(e) =>
+                      setNumbers({ ...numbers, [key]: e.target.value.replace(/[^0-9]/g, "") })
+                    }
+                  />
+                </td>
+                <td>{limits.data?.defaults[key] ?? "—"}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        <div className={styles.row}>
+          <button className="btn" onClick={() => void saveLimits()}>
+            保存额度
+          </button>
+          <button className="btn alt" onClick={() => void saveLimits(true)}>
+            回滚默认
+          </button>
+        </div>
+      </Sect>
+    </>
   );
 }
 

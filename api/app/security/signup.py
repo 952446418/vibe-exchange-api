@@ -21,40 +21,35 @@ from __future__ import annotations
 
 import logging
 
+from app.domain import limits as limits_domain
 from app.errors import rate_limited
 from app.security.ratelimit import limiter
 
 logger = logging.getLogger("vibe.signup")
 
-# 维度 → (环境变量名, 默认值)
-_LIMITS: dict[str, dict[str, tuple[str, int]]] = {
+# 维度 → 后台「限流额度」里的键名（额度由 domain/limits.py 统一管，env 只作兜底默认）
+_LIMITS: dict[str, dict[str, str]] = {
     "email": {
-        "ip": ("VIBE_SIGNUP_EMAIL_IP", 10),
-        "net": ("VIBE_SIGNUP_EMAIL_NET", 40),
-        "device": ("VIBE_SIGNUP_EMAIL_DEVICE", 3),
+        "ip": "signupEmailIp",
+        "net": "signupEmailNet",
+        "device": "signupEmailDevice",
     },
     "guest": {
-        "ip": ("VIBE_SIGNUP_GUEST_IP", 20),
-        "net": ("VIBE_SIGNUP_GUEST_NET", 60),
-        "device": ("VIBE_SIGNUP_GUEST_DEVICE", 3),
+        "ip": "signupGuestIp",
+        "net": "signupGuestNet",
+        "device": "signupGuestDevice",
     },
 }
 
 
-def _int_env(name: str, default: int) -> int:
+def _window() -> int:
     import os
 
-    raw = os.getenv(name, "").strip()
-    if not raw:
-        return default
+    raw = os.getenv("VIBE_SIGNUP_WINDOW", "").strip()
     try:
-        return max(1, int(raw))
+        return max(60, int(raw)) if raw else 3600
     except ValueError:
-        return default
-
-
-def _window() -> int:
-    return _int_env("VIBE_SIGNUP_WINDOW", 3600)
+        return 3600
 
 
 def check_signup(
@@ -84,18 +79,18 @@ def check_signup(
         )
         raise rate_limited(retry, "开号太频繁了，换正式登录方式，或稍后再试")
 
-    ip_limit = _int_env(*spec["ip"])
+    ip_limit = limits_domain.get(spec["ip"])
     ok, retry = limiter.allowance(f"signup:{audience}:ip:{ip_hash}", ip_limit, window)
     if not ok:
         deny("ip", retry)
 
-    net_limit = _int_env(*spec["net"])
+    net_limit = limits_domain.get(spec["net"])
     ok, retry = limiter.allowance(f"signup:{audience}:net:{ip_subnet}", net_limit, window)
     if not ok:
         deny("net", retry)
 
     if device_id:
-        device_limit = _int_env(*spec["device"])
+        device_limit = limits_domain.get(spec["device"])
         ok, retry = limiter.allowance(
             f"signup:{audience}:dev:{device_id}", device_limit, window
         )
@@ -103,7 +98,7 @@ def check_signup(
             deny("device", retry)
 
     total = limiter.bump("signup:total", window)
-    alert_at = _int_env("VIBE_SIGNUP_ALERT_PER_HOUR", 500)
+    alert_at = limits_domain.get("signupAlertPerHour")
     if total == alert_at + 1:  # 只在刚越过阈值那一次告警，别刷日志
         logger.warning(
             "最近 %s 秒内全站新开账号已达 %s 个，若非常规投放请检查是否被刷",

@@ -1,5 +1,7 @@
 import { useLayoutEffect } from "react";
 import { Link } from "react-router-dom";
+import { useQuery } from "@tanstack/react-query";
+import { api } from "../../api/client";
 import { Header } from "../../components/Header";
 import { Crest } from "../../components/Icon";
 import styles from "./Rules.module.css";
@@ -9,6 +11,9 @@ import styles from "./Rules.module.css";
  *
  * 为什么把判定标准公开：活动只有三天申诉窗口，规则藏着只会让被判罚的人来吵架；
  * 写清楚「什么算异常、判了怎么办」，运营的复核成本反而最低。
+ *
+ * 文案由后端下发（后端也留了同一份默认值），运营在后台改完这里自动跟着变；
+ * 请求还没回来或接口挂了就用下面的常量先渲染，规则页不能白屏。
  */
 const TIMELINE: [string, string, string][] = [
   ["12.15 – 12.20", "官宣与挂牌", "作品征集与接入引导，运营按日推「今日潜力股」"],
@@ -39,11 +44,50 @@ const FAIR_PLAY: [string, string][] = [
   ["分享防刷", "分享凭证一次一用、当天累计上限，同一账号重复领不了"],
 ];
 
+const LEAD =
+  "一句话：拿百元大钞投你看好的 AI 作品，收盘按有效票数结算奖金；算力体验（TokenPay）是另一套系统，不折算成票。";
+const NOTE =
+  "异常只标记、不当场拦截——正常用户也可能命中（比如同事共用一台电脑）。命中的票进后台复核，结算时按有效票计算。";
+const SETTLEMENT = [
+  "活动中不公开具体票数、金额与热度；12.28–12.30 隐藏排名，12.31 统一揭晓。",
+  "创作者奖金池占总池 70%，Top 1–5 权重 25 / 15 / 12 / 10 / 8。",
+  "投资人奖金池占总池 30%，按 Top 5 名次子池 40 / 30 / 15 / 10 / 5，再按个人对各作品的有效票占比分配。",
+  "奖项：「2026 年度 Vibe 王」Top 5、「2026 最佳投资人」、「2026 Token 老吃家」。",
+];
+const PRIVACY = [
+  "活动账号用邮箱注册登录，也可先用游客身份参与，之后在「我的」补邮箱密码升格为正式账号。",
+  "反作弊只保存 IP 的哈希与设备指纹，不留明文 IP。",
+  "后台所有敏感操作都留审计：谁、什么时候、做了什么，可导出核对。",
+];
+
 export function RulesPage() {
+  const copy = useQuery({
+    queryKey: ["rules", "content"],
+    queryFn: () => api.rulesCopy(),
+    staleTime: 60_000,
+    retry: 1,
+  });
+
   useLayoutEffect(() => {
     document.title = "活动规则 · 2026 Vibe 年度小赏";
     window.scrollTo(0, 0);
   }, []);
+
+  const live = copy.data;
+  const timeline: [string, string, string][] = live
+    ? live.timeline.map((row) => [row.when, row.title, row.detail])
+    : TIMELINE;
+  const voting: [string, string][] = live
+    ? live.voting.map((row) => [row.key, row.value])
+    : VOTING;
+  const fairPlay: [string, string][] = live
+    ? live.fairPlay.map((row) => [row.key, row.value])
+    : FAIR_PLAY;
+  const lead = live?.lead ?? LEAD;
+  const note = live?.note ?? NOTE;
+  const settlement = live?.settlement ?? SETTLEMENT;
+  const privacy = live?.privacy ?? PRIVACY;
+
   return (
     <div className="site">
       <Header />
@@ -51,15 +95,12 @@ export function RulesPage() {
         <section className={`panel ${styles.rules}`} aria-label="活动规则">
           <small className={styles.kicker}>VIBE　/　RULES</small>
           <h1>活动规则</h1>
-          <p className={styles.lead}>
-            一句话：拿百元大钞投你看好的 AI 作品，收盘按有效票数结算奖金；
-            算力体验（TokenPay）是另一套系统，不折算成票。
-          </p>
+          <p className={styles.lead}>{lead}</p>
 
           <h2>时间线</h2>
           <ul className={styles.timeline}>
-            {TIMELINE.map(([when, title, detail]) => (
-              <li key={when}>
+            {timeline.map(([when, title, detail]) => (
+              <li key={`${when}-${title}`}>
                 <em>{when}</em>
                 <b>{title}</b>
                 <span>{detail}</span>
@@ -69,7 +110,7 @@ export function RulesPage() {
 
           <h2>投票规则</h2>
           <dl className={styles.list}>
-            {VOTING.map(([key, value]) => (
+            {voting.map(([key, value]) => (
               <div key={key}>
                 <dt>{key}</dt>
                 <dd>{value}</dd>
@@ -78,12 +119,9 @@ export function RulesPage() {
           </dl>
 
           <h2>防刷与判罚标准</h2>
-          <p className={styles.note}>
-            异常只标记、不当场拦截——正常用户也可能命中（比如同事共用一台电脑）。
-            命中的票进后台复核，结算时按有效票计算。
-          </p>
+          <p className={styles.note}>{note}</p>
           <dl className={styles.list}>
-            {FAIR_PLAY.map(([key, value]) => (
+            {fairPlay.map(([key, value]) => (
               <div key={key}>
                 <dt>{key}</dt>
                 <dd>{value}</dd>
@@ -93,17 +131,16 @@ export function RulesPage() {
 
           <h2>榜单与结算</h2>
           <ul className={styles.bullets}>
-            <li>活动中不公开具体票数、金额与热度；12.28–12.30 隐藏排名，12.31 统一揭晓。</li>
-            <li>创作者奖金池占总池 70%，Top 1–5 权重 25 / 15 / 12 / 10 / 8。</li>
-            <li>投资人奖金池占总池 30%，按 Top 5 名次子池 40 / 30 / 15 / 10 / 5，再按个人对各作品的有效票占比分配。</li>
-            <li>奖项：「2026 年度 Vibe 王」Top 5、「2026 最佳投资人」、「2026 Token 老吃家」。</li>
+            {settlement.map((line) => (
+              <li key={line}>{line}</li>
+            ))}
           </ul>
 
           <h2>隐私与数据</h2>
           <ul className={styles.bullets}>
-            <li>账号可由 LinkGen 主站统一登录进入，也支持活动内账号；两套身份绑到同一个用户后持仓合并、额度不翻倍。</li>
-            <li>反作弊只保存 IP 的哈希与设备指纹，不留明文 IP。</li>
-            <li>后台所有敏感操作都留审计：谁、什么时候、做了什么，可导出核对。</li>
+            {privacy.map((line) => (
+              <li key={line}>{line}</li>
+            ))}
           </ul>
 
           <div className={styles.actions}>

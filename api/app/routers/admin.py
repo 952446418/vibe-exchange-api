@@ -19,6 +19,7 @@ from app.config import event_config, phase_at, runtime_flags
 from app.deps import API_PREFIX, ERROR_RESPONSES, AdminDep, require_event
 from app.domain.clock import iso, now
 from app.domain import linkcheck
+from app.domain import rulecopy
 from app.domain import window as window_domain
 from app.domain.settlement import split_amount
 from app.domain.snapshot import take_snapshot as take_snapshot_now
@@ -30,6 +31,10 @@ from app.schemas import (
     AwardGrantRequest,
     AwardsConfigOut,
     AwardsConfigPatch,
+    LimitsConfigOut,
+    LimitsConfigPatch,
+    RulesCopy,
+    RulesCopyPatch,
     AccountStatusResult,
     AdminLoginRequest,
     AdminSession,
@@ -826,6 +831,115 @@ def _params_out() -> EventParamsOut:
             name: (item.isoformat() if isinstance(item, datetime) else str(item))
             for name, item in defaults.items()
         },
+    )
+
+
+@router.get(
+    "/admin/rules-copy",
+    response_model=Envelope[RulesCopy],
+    summary="规则页文案（当前生效版）",
+)
+def read_rules_copy_admin(admin: AdminDep, ctx: CtxDep) -> Envelope[RulesCopy]:
+    from app.routers.rulespage import to_schema
+
+    limiter.hit("admin", account_id=admin.accountId, ip_hash=ctx.ipHash)
+    return Envelope(data=to_schema(rulecopy.current()))
+
+
+@router.patch(
+    "/admin/rules-copy",
+    response_model=Envelope[RulesCopy],
+    summary="改规则页文案（10 秒内生效，只收结构化纯文本）",
+)
+def patch_rules_copy_admin(
+    payload: RulesCopyPatch, admin: AdminDep, ctx: CtxDep
+) -> Envelope[RulesCopy]:
+    from app.routers.rulespage import to_schema
+
+    limiter.hit("admin", account_id=admin.accountId, ip_hash=ctx.ipHash)
+    if payload.reset:
+        rulecopy.reset()
+        _audit(ctx, admin, action="rules.reset", detail="规则页文案回落默认")
+        return Envelope(data=to_schema(rulecopy.current()))
+
+    changes = {
+        key: value
+        for key, value in payload.model_dump(exclude_none=True, exclude={"reset"}).items()
+    }
+    if not changes:
+        raise invalid("没有要改的文案块")
+    try:
+        rulecopy.apply(changes)
+    except KeyError as exc:
+        raise invalid(f"未知的文案块：{exc}") from None
+    except ValueError as exc:
+        raise invalid(str(exc)) from None
+
+    _audit(ctx, admin, action="rules.config", detail=f"改了：{'、'.join(changes)}")
+    return Envelope(data=to_schema(rulecopy.current()))
+
+
+@router.get(
+    "/admin/limits",
+    response_model=Envelope[LimitsConfigOut],
+    summary="接口限流额度（窗口固定，次数可调）",
+)
+def read_limits(admin: AdminDep, ctx: CtxDep) -> Envelope[LimitsConfigOut]:
+    limiter.hit("admin", account_id=admin.accountId, ip_hash=ctx.ipHash)
+    return Envelope(data=_limits_out())
+
+
+@router.patch(
+    "/admin/limits",
+    response_model=Envelope[LimitsConfigOut],
+    summary="改接口限流额度（10 秒内生效，不用重启）",
+)
+def patch_limits(
+    payload: LimitsConfigPatch, admin: AdminDep, ctx: CtxDep
+) -> Envelope[LimitsConfigOut]:
+    from app.domain import limits as limits_domain
+
+    limiter.hit("admin", account_id=admin.accountId, ip_hash=ctx.ipHash)
+    if payload.reset:
+        limits_domain.reset()
+        _audit(ctx, admin, action="limits.reset", detail="限流额度回落默认")
+        return Envelope(data=_limits_out())
+
+    before = limits_domain.current()
+    try:
+        after = limits_domain.apply(dict(payload.limits))
+    except KeyError as exc:
+        raise invalid(f"未知的限流键：{exc}") from None
+    except ValueError as exc:
+        raise invalid(str(exc)) from None
+
+    detail = "；".join(
+        f"{name}: {before[name]} → {after[name]}"
+        for name in payload.limits
+        if before.get(name) != after.get(name)
+    ) or "提交与现值一致"
+    _audit(ctx, admin, action="limits.config", detail=detail)
+    return Envelope(data=_limits_out())
+
+
+def _limits_out() -> LimitsConfigOut:
+    from app.domain import limits as limits_domain
+    from app.security.ratelimit import IP_RULE, RULES
+
+    windows = {kind: rule.window for kind, rule in RULES.items()}
+    windows["ipTotal"] = IP_RULE.window
+    windows["signupEmailIp"] = 3600
+    windows["signupEmailNet"] = 3600
+    windows["signupEmailDevice"] = 3600
+    windows["signupGuestIp"] = 3600
+    windows["signupGuestNet"] = 3600
+    windows["signupGuestDevice"] = 3600
+    windows["signupAlertPerHour"] = 3600
+    return LimitsConfigOut(
+        limits=limits_domain.current(),
+        windows=windows,
+        overridden=limits_domain.overridden(),
+        defaults=limits_domain.defaults(),
     )
 
 

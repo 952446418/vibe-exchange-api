@@ -10,8 +10,19 @@
 
 from __future__ import annotations
 
+import pytest
+
+from app.domain import limits as limits_domain
 from app.store import store
 from tests.conftest import API
+
+
+@pytest.fixture(autouse=True)
+def fresh_limits():
+    """额度有 10 秒进程缓存，用例里改环境变量后必须让它重新读。"""
+    limits_domain.invalidate()
+    yield
+    limits_domain.invalidate()
 
 
 def register(client, email: str, device: str, ip: str = "10.0.0.7"):
