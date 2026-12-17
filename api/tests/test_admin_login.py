@@ -59,3 +59,24 @@ def test_token_is_admin_flagged() -> None:
     os.environ.setdefault("VIBE_SESSION_SECRET", "x" * 32)
     token, _ = tokens.issue("admin", admin=True)
     assert tokens.verify(token)["adm"] is True
+
+
+def test_admin_is_not_counted_as_participant(client, monkeypatch) -> None:
+    """运营登录会留一条 admin 账号记录，但它不能污染参与人数与用户列表。"""
+    from app.domain.clock import set_clock
+    from app.domain.snapshot import take_snapshot
+    from app.store import store
+
+    monkeypatch.setenv("VIBE_ADMIN_SECRET", SECRET)
+    token = client.post(f"{API}/admin/session", json={"secret": SECRET}).json()["data"]["token"]
+    header = {"Authorization": f"Bearer {token}"}
+    assert client.get(f"{API}/admin/reviews", headers=header).status_code == 200
+    assert "admin" in store.account_map()
+
+    users = client.get(f"{API}/admin/users", headers=ADMIN).json()["data"]
+    assert all(row["accountId"] != "admin" for row in users["items"])
+
+    set_clock("2026-12-22T12:05:00+08:00")
+    snapshot = take_snapshot()
+    assert snapshot["participants"] == 0
+    assert snapshot["untouchedBalance"] == 0

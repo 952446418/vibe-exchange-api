@@ -8,7 +8,7 @@
 
 | 路径 | 说明 |
 | --- | --- |
-| `web/` | 前端：React 19 + Vite 8 + TS，HashRouter，页面在 `/vibe/` |
+| `web/` | 前端：React 19 + Vite 8 + TS，HashRouter，页面在 `/vibe/`（`/`、`/hall`、`/flow`、`/rank`、`/me`、`/admin`） |
 | `api/` | 后端：Python 3.11+ / FastAPI / Pydantic v2 |
 | `contracts/openapi.json` | **契约唯一生成物**：api 产出、web 消费，不要手改 |
 | `compose.yml` | 生产/测试环境一键起全栈：postgres + redis + api + web |
@@ -160,6 +160,31 @@ VIBE_CLOCK=2026-12-29T13:00:00+08:00 scripts/drill.sh   # 锁仓期：榜单隐�
 
 它自己起一个临时 SQLite 实例（`var/drill.db`，跑完不清理服务器数据），打的是真实 HTTP，所以验的是路由、鉴权、限流、账面一致性，不是函数返回值。
 
+## 运营后台（`/vibe/#/admin`）
+
+后台不复用活动账号：服务器上配 `VIBE_ADMIN_SECRET`，运营在 `/admin` 输一次密钥换 12 小时令牌；
+**没配就彻底关闭**（不留默认口令），登录本身记审计（`admin.login`，操作人记为 anonymous）。
+
+| 页签 | 能做什么 | 背后接口 |
+| --- | --- | --- |
+| 作品审核 | 待审作品通过/驳回、一键测演示地址可达、评语隐藏/恢复 | `POST /admin/works/{id}/review`、`GET /admin/works/{id}/link-check`、`POST /admin/reviews/{id}` |
+| 可疑投票 | 看命中风控信号的投票，一键剔除（票退榜、钱退回） | `GET /admin/risk`、`POST /admin/investments/{id}/exclude` |
+| 活动开关 | 交易开关、放榜、今日快讯 | `PATCH /admin/event` |
+| 结算与快照 | 结算比例预览、按奖金池下载 CSV、补打/查看每日快照 | `GET /admin/settlement`、`GET /admin/settlement/export`、`GET/POST /admin/snapshots` |
+| 审计流水 | 最近 100 条写操作 | `GET /admin/audit` |
+
+演示地址探测做了 SSRF 防护：先解析域名，命中回环/内网/链路本地/保留段直接拒绝，再发 HEAD（被 403/405 才退 GET）。
+它只是审核**辅助**，不会因为打不开就自动驳回——有些站点会拦机房 IP，最终要人看一眼。
+
+## 上线前加固（已落地）
+
+| 项 | 做法 |
+| --- | --- |
+| 生产不挂 Swagger | `VIBE_ENV=prod` 时 `/docs` 与 `/openapi.json` 直接 404；临时调试设 `VIBE_DOCS=1` |
+| 每日备份 | 服务器 `/etc/cron.d/vibe-backup` 03:40 跑 `scripts/backup-db.sh`，落 `/srv/backups`，保留 7 天 |
+| 备份可信 | 脚本数 `CREATE TABLE`（应 14 张）而不是看体积——空库压缩后才 5KB，按体积判会把好备份删掉 |
+| 运营账号隔离 | `admin` 不进参与人数、不进未投余额、不进用户列表，否则一份快照的数字就整体偏一格 |
+
 ## 端口与路径
 
 | 项 | 值 |
@@ -195,6 +220,7 @@ VIBE_CLOCK=2026-12-29T13:00:00+08:00 scripts/drill.sh   # 锁仓期：榜单隐�
 - 演示地址只收 http/https；`/media` 是本地盘，上线换 COS/OSS。
 - 前端视觉与交互代码来自原型，改动前先确认是否只在本地覆盖，避免无谓重写。
 - 生产必须 `VIBE_ENV=prod` + `VIBE_SESSION_SECRET`，且 `VIBE_ALLOW_DEV_TOKENS` 不能是开的——否则任何人都能冒充账号投票。
+- `VIBE_ADMIN_SECRET` 只放服务器 `.env`，泄露等于把审核、开关盘、发奖名单一起交出去；轮换后旧后台令牌最多再活 12 小时。
 
 ## 待确认（外部拍板，不阻塞主流程）
 

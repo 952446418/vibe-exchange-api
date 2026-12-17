@@ -469,6 +469,9 @@ def users_page(
     keyword = (q or "").strip().lower()
     rows = []
     for account in store.list_accounts():
+        if account.accountId == "admin":
+            # 运营账号不是活动用户，别让它出现在数据分析和人群圈选里
+            continue
         if source and account.source != source:
             continue
         if flagged and not account.riskFlags:

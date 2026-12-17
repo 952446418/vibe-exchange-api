@@ -53,7 +53,11 @@ def build_payload(current) -> dict[str, Any]:
     works.sort(key=lambda row: (-row["votes"], row["workId"]))
 
     settlement = current_settlement()
-    accounts = store.account_map()
+    # 运营账号（admin）也会在库里留一条记录，但它不是投资人：
+    # 算进参与人数和未投余额，会让「还有多少人没投」这个判断整体偏一格
+    accounts = {
+        uid: account for uid, account in store.account_map().items() if uid != "admin"
+    }
     return {
         "day": beijing_day(current),
         "takenAt": iso(current),
