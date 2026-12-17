@@ -32,7 +32,8 @@
         "tags": [
           "会话"
         ],
-        "summary": "用已有身份换活动 token",
+        "summary": "进活动：带旧 token 就续签，没有就按身份模式开号",
+        "description": "前端「一键进入活动」的唯一入口。\n\n三种情况：\n1. 带了有效活动 token → 续签，认回原来的账号（刷新页面/换 tab 不丢身份）\n2. 没带或带了个过期的 → `VIBE_IDENTITY_MODE=sso` 要求去主站登录；\n   `local`/`both` 则按设备开一个本地账号，让活动页在没接主站时也能自闭环\n3. 同一台设备上只开过一个本地账号 → 直接复用，不每次点开都新增账号",
         "operationId": "authSession",
         "security": [
           {
@@ -2911,6 +2912,137 @@
         }
       }
     },
+    "/api/v1/events/{eventId}/admin/session": {
+      "post": {
+        "tags": [
+          "后台"
+        ],
+        "summary": "运营密钥换后台令牌（未配置 VIBE_ADMIN_SECRET 时关闭）",
+        "description": "给运营用的最小登录方式：一个服务端密钥换 12 小时后台令牌。\n\n为什么不复用活动账号：运营不该占用投资人额度，也不该因为一次误操作\n把自己变成榜单上的「投资人」。没配密钥时这里直接 403，不留默认口令。",
+        "operationId": "adminLogin",
+        "parameters": [
+          {
+            "name": "eventId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": "活动 id，vibe-2026",
+              "title": "Eventid"
+            },
+            "description": "活动 id，vibe-2026"
+          },
+          {
+            "name": "X-Device-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Device-Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AdminLoginRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope_AdminSession_"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "参数或业务规则不通过",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未登录或登录态失效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "无权限",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "资源不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "状态冲突（重复投票、锁仓、已收盘等）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "参数结构不合法（已统一包装，不使用默认 422）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "操作过于频繁，按 Retry-After 退避",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/events/{eventId}/admin/reviews": {
       "get": {
         "tags": [
@@ -3507,6 +3639,557 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Envelope_Settlement_"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "参数或业务规则不通过",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未登录或登录态失效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "无权限",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "资源不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "状态冲突（重复投票、锁仓、已收盘等）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "参数结构不合法（已统一包装，不使用默认 422）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "操作过于频繁，按 Retry-After 退避",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/events/{eventId}/admin/settlement/export": {
+      "get": {
+        "tags": [
+          "后台"
+        ],
+        "summary": "结算名单导出（CSV，奖金列按总池换算）",
+        "description": "导出发奖名单。\n\n为什么是 CSV 而不是 xlsx：这一步只是把名单交给财务/运营，CSV 用 Excel 双击就能开，\n不需要为了一个导出把 openpyxl 塞进镜像。金额列在奖金总额未定时留空，\n定下来之后带 `?totalPool=100000` 重导一次即可，比例口径不变。",
+        "operationId": "exportSettlement",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "eventId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": "活动 id，vibe-2026",
+              "title": "Eventid"
+            },
+            "description": "活动 id，vibe-2026"
+          },
+          {
+            "name": "totalPool",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "number",
+                  "minimum": 0
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "奖金总额（元）；不传则金额列留空，只出比例",
+              "title": "Totalpool"
+            },
+            "description": "奖金总额（元）；不传则金额列留空，只出比例"
+          },
+          {
+            "name": "X-Device-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Device-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "参数或业务规则不通过",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未登录或登录态失效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "无权限",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "资源不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "状态冲突（重复投票、锁仓、已收盘等）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "参数结构不合法（已统一包装，不使用默认 422）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "操作过于频繁，按 Retry-After 退避",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/events/{eventId}/admin/works/{workId}/link-check": {
+      "get": {
+        "tags": [
+          "后台"
+        ],
+        "summary": "演示地址可达性探测（审核辅助，防 SSRF）",
+        "description": "审核时点一下，判断投稿填的演示地址是不是真能打开。\n\n只做只读探测，不因为打不开就自动驳回——有些站点会拦机房 IP，\n最终还是要人看一眼。探测本身记审计，出问题能回溯是谁探了哪个地址。",
+        "operationId": "checkWorkLink",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "workId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Workid"
+            }
+          },
+          {
+            "name": "eventId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": "活动 id，vibe-2026",
+              "title": "Eventid"
+            },
+            "description": "活动 id，vibe-2026"
+          },
+          {
+            "name": "X-Device-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Device-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope_LinkCheckResult_"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "参数或业务规则不通过",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未登录或登录态失效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "无权限",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "资源不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "状态冲突（重复投票、锁仓、已收盘等）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "参数结构不合法（已统一包装，不使用默认 422）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "操作过于频繁，按 Retry-After 退避",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/events/{eventId}/admin/snapshots": {
+      "get": {
+        "tags": [
+          "后台"
+        ],
+        "summary": "每日 12:00 榜单快照（索引）",
+        "operationId": "listSnapshots",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "eventId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": "活动 id，vibe-2026",
+              "title": "Eventid"
+            },
+            "description": "活动 id，vibe-2026"
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 90,
+              "minimum": 1,
+              "default": 30,
+              "title": "Limit"
+            }
+          },
+          {
+            "name": "X-Device-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Device-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope_RankSnapshotPage_"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "参数或业务规则不通过",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未登录或登录态失效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "无权限",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "资源不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "状态冲突（重复投票、锁仓、已收盘等）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "参数结构不合法（已统一包装，不使用默认 422）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "操作过于频繁，按 Retry-After 退避",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "后台"
+        ],
+        "summary": "手动打一张榜单快照（演练/补打用）",
+        "operationId": "takeSnapshot",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "eventId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": "活动 id，vibe-2026",
+              "title": "Eventid"
+            },
+            "description": "活动 id，vibe-2026"
+          },
+          {
+            "name": "day",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "补打某天，格式 2026-12-28；不传则按今天",
+              "title": "Day"
+            },
+            "description": "补打某天，格式 2026-12-28；不传则按今天"
+          },
+          {
+            "name": "X-Device-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Device-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope_RankSnapshotTaken_"
                 }
               }
             }
@@ -4510,6 +5193,21 @@
   },
   "components": {
     "schemas": {
+      "AdminLoginRequest": {
+        "properties": {
+          "secret": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Secret",
+            "description": "服务端 VIBE_ADMIN_SECRET 配置的运营密钥"
+          }
+        },
+        "type": "object",
+        "required": [
+          "secret"
+        ],
+        "title": "AdminLoginRequest"
+      },
       "AdminReviewQueue": {
         "properties": {
           "works": {
@@ -4529,6 +5227,29 @@
         },
         "type": "object",
         "title": "AdminReviewQueue"
+      },
+      "AdminSession": {
+        "properties": {
+          "token": {
+            "type": "string",
+            "title": "Token"
+          },
+          "expiresAt": {
+            "type": "string",
+            "title": "Expiresat"
+          },
+          "accountId": {
+            "type": "string",
+            "title": "Accountid"
+          }
+        },
+        "type": "object",
+        "required": [
+          "token",
+          "expiresAt",
+          "accountId"
+        ],
+        "title": "AdminSession"
       },
       "AuditPage": {
         "properties": {
@@ -4933,6 +5654,22 @@
         ],
         "title": "Envelope[AdminReviewQueue]"
       },
+      "Envelope_AdminSession_": {
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/AdminSession"
+          },
+          "requestId": {
+            "type": "string",
+            "title": "Requestid"
+          }
+        },
+        "type": "object",
+        "required": [
+          "data"
+        ],
+        "title": "Envelope[AdminSession]"
+      },
       "Envelope_AuditPage_": {
         "properties": {
           "data": {
@@ -5077,6 +5814,22 @@
         ],
         "title": "Envelope[InvestorReport]"
       },
+      "Envelope_LinkCheckResult_": {
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/LinkCheckResult"
+          },
+          "requestId": {
+            "type": "string",
+            "title": "Requestid"
+          }
+        },
+        "type": "object",
+        "required": [
+          "data"
+        ],
+        "title": "Envelope[LinkCheckResult]"
+      },
       "Envelope_Market_": {
         "properties": {
           "data": {
@@ -5108,6 +5861,38 @@
           "data"
         ],
         "title": "Envelope[ModerationResult]"
+      },
+      "Envelope_RankSnapshotPage_": {
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/RankSnapshotPage"
+          },
+          "requestId": {
+            "type": "string",
+            "title": "Requestid"
+          }
+        },
+        "type": "object",
+        "required": [
+          "data"
+        ],
+        "title": "Envelope[RankSnapshotPage]"
+      },
+      "Envelope_RankSnapshotTaken_": {
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/RankSnapshotTaken"
+          },
+          "requestId": {
+            "type": "string",
+            "title": "Requestid"
+          }
+        },
+        "type": "object",
+        "required": [
+          "data"
+        ],
+        "title": "Envelope[RankSnapshotTaken]"
       },
       "Envelope_Rankings_": {
         "properties": {
@@ -5828,6 +6613,46 @@
         ],
         "title": "InvestorRow"
       },
+      "LinkCheckResult": {
+        "properties": {
+          "url": {
+            "type": "string",
+            "title": "Url"
+          },
+          "ok": {
+            "type": "boolean",
+            "title": "Ok"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          },
+          "latencyMs": {
+            "type": "integer",
+            "title": "Latencyms",
+            "default": 0
+          },
+          "error": {
+            "type": "string",
+            "title": "Error",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "required": [
+          "url",
+          "ok"
+        ],
+        "title": "LinkCheckResult",
+        "description": "审核辅助：演示地址可达性探测结果。"
+      },
       "Market": {
         "properties": {
           "listed": {
@@ -5906,6 +6731,89 @@
           "status"
         ],
         "title": "ModerationResult"
+      },
+      "RankSnapshotMeta": {
+        "properties": {
+          "day": {
+            "type": "string",
+            "title": "Day"
+          },
+          "takenAt": {
+            "type": "string",
+            "title": "Takenat"
+          },
+          "phase": {
+            "type": "string",
+            "title": "Phase"
+          }
+        },
+        "type": "object",
+        "required": [
+          "day",
+          "takenAt",
+          "phase"
+        ],
+        "title": "RankSnapshotMeta",
+        "description": "快照索引：只回哪一天、什么时候打的、当时什么阶段。"
+      },
+      "RankSnapshotPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/RankSnapshotMeta"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items",
+          "total"
+        ],
+        "title": "RankSnapshotPage"
+      },
+      "RankSnapshotTaken": {
+        "properties": {
+          "day": {
+            "type": "string",
+            "title": "Day"
+          },
+          "takenAt": {
+            "type": "string",
+            "title": "Takenat"
+          },
+          "phase": {
+            "type": "string",
+            "title": "Phase"
+          },
+          "listed": {
+            "type": "integer",
+            "title": "Listed"
+          },
+          "participants": {
+            "type": "integer",
+            "title": "Participants"
+          },
+          "works": {
+            "type": "integer",
+            "title": "Works"
+          }
+        },
+        "type": "object",
+        "required": [
+          "day",
+          "takenAt",
+          "phase",
+          "listed",
+          "participants",
+          "works"
+        ],
+        "title": "RankSnapshotTaken"
       },
       "RankedRow": {
         "properties": {

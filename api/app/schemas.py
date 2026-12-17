@@ -481,6 +481,26 @@ class RankSnapshotTaken(BaseModel):
     works: int
 
 
+class AdminLoginRequest(BaseModel):
+    secret: str = Field(min_length=1, description="服务端 VIBE_ADMIN_SECRET 配置的运营密钥")
+
+
+class AdminSession(BaseModel):
+    token: str
+    expiresAt: str
+    accountId: str
+
+
+class LinkCheckResult(BaseModel):
+    """审核辅助：演示地址可达性探测结果。"""
+
+    url: str
+    ok: bool
+    status: int | None = None
+    latencyMs: int = 0
+    error: str = ""
+
+
 class AdminReviewQueue(BaseModel):
     works: list[WorkAdmin] = Field(default_factory=list)
     reviews: list[ReviewRow] = Field(default_factory=list)

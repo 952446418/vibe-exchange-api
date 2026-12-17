@@ -84,6 +84,8 @@ OPERATION_IDS: dict[tuple[str, str], str] = {
     ("GET", "/api/v1/events/{eventId}/admin/settlement/export"): "exportSettlement",
     ("GET", "/api/v1/events/{eventId}/admin/snapshots"): "listSnapshots",
     ("POST", "/api/v1/events/{eventId}/admin/snapshots"): "takeSnapshot",
+    ("GET", "/api/v1/events/{eventId}/admin/works/{workId}/link-check"): "checkWorkLink",
+    ("POST", "/api/v1/events/{eventId}/admin/session"): "adminLogin",
     ("POST", "/api/v1/events/{eventId}/uploads"): "uploadAsset",
 }
 
@@ -142,12 +144,17 @@ def create_app() -> FastAPI:
         phase_at(now()),
     )
 
+    # 生产不对外挂 Swagger 与 openapi.json：它会把后台路由、参数口径全摊开，
+    # 而这份契约本来就是给本仓前端用的（contracts/openapi.json 是唯一来源）。
+    # 需要在线调试时把 VIBE_DOCS=1 打开，或在非 prod 环境跑。
+    is_prod = os.getenv("VIBE_ENV", "dev") == "prod"
+    docs_on = os.getenv("VIBE_DOCS", "0" if is_prod else "1") == "1"
     app = FastAPI(
         title="2026 Vibe 年度小赏 · 活动后端",
         version=__version__,
         description=DESCRIPTION,
-        openapi_url="/openapi.json",
-        docs_url="/docs",
+        openapi_url="/openapi.json" if docs_on else None,
+        docs_url="/docs" if docs_on else None,
         redoc_url=None,
         generate_unique_id_function=operation_id_for,
         lifespan=lifespan,

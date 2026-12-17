@@ -26,7 +26,16 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** 用已有身份换活动 token */
+        /**
+         * 进活动：带旧 token 就续签，没有就按身份模式开号
+         * @description 前端「一键进入活动」的唯一入口。
+         *
+         *     三种情况：
+         *     1. 带了有效活动 token → 续签，认回原来的账号（刷新页面/换 tab 不丢身份）
+         *     2. 没带或带了个过期的 → `VIBE_IDENTITY_MODE=sso` 要求去主站登录；
+         *        `local`/`both` 则按设备开一个本地账号，让活动页在没接主站时也能自闭环
+         *     3. 同一台设备上只开过一个本地账号 → 直接复用，不每次点开都新增账号
+         */
         post: operations["authSession"];
         delete?: never;
         options?: never;
@@ -371,6 +380,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/events/{eventId}/admin/session": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 运营密钥换后台令牌（未配置 VIBE_ADMIN_SECRET 时关闭）
+         * @description 给运营用的最小登录方式：一个服务端密钥换 12 小时后台令牌。
+         *
+         *     为什么不复用活动账号：运营不该占用投资人额度，也不该因为一次误操作
+         *     把自己变成榜单上的「投资人」。没配密钥时这里直接 403，不留默认口令。
+         */
+        post: operations["adminLogin"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/events/{eventId}/admin/reviews": {
         parameters: {
             query?: never;
@@ -450,6 +482,71 @@ export interface paths {
         get: operations["settlement"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/events/{eventId}/admin/settlement/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 结算名单导出（CSV，奖金列按总池换算）
+         * @description 导出发奖名单。
+         *
+         *     为什么是 CSV 而不是 xlsx：这一步只是把名单交给财务/运营，CSV 用 Excel 双击就能开，
+         *     不需要为了一个导出把 openpyxl 塞进镜像。金额列在奖金总额未定时留空，
+         *     定下来之后带 `?totalPool=100000` 重导一次即可，比例口径不变。
+         */
+        get: operations["exportSettlement"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/events/{eventId}/admin/works/{workId}/link-check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 演示地址可达性探测（审核辅助，防 SSRF）
+         * @description 审核时点一下，判断投稿填的演示地址是不是真能打开。
+         *
+         *     只做只读探测，不因为打不开就自动驳回——有些站点会拦机房 IP，
+         *     最终还是要人看一眼。探测本身记审计，出问题能回溯是谁探了哪个地址。
+         */
+        get: operations["checkWorkLink"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/events/{eventId}/admin/snapshots": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 每日 12:00 榜单快照（索引） */
+        get: operations["listSnapshots"];
+        put?: never;
+        /** 手动打一张榜单快照（演练/补打用） */
+        post: operations["takeSnapshot"];
         delete?: never;
         options?: never;
         head?: never;
@@ -565,12 +662,29 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** AdminLoginRequest */
+        AdminLoginRequest: {
+            /**
+             * Secret
+             * @description 服务端 VIBE_ADMIN_SECRET 配置的运营密钥
+             */
+            secret: string;
+        };
         /** AdminReviewQueue */
         AdminReviewQueue: {
             /** Works */
             works?: components["schemas"]["WorkAdmin"][];
             /** Reviews */
             reviews?: components["schemas"]["ReviewRow"][];
+        };
+        /** AdminSession */
+        AdminSession: {
+            /** Token */
+            token: string;
+            /** Expiresat */
+            expiresAt: string;
+            /** Accountid */
+            accountId: string;
         };
         /** AuditPage */
         AuditPage: {
@@ -706,6 +820,12 @@ export interface components {
             /** Requestid */
             requestId?: string;
         };
+        /** Envelope[AdminSession] */
+        Envelope_AdminSession_: {
+            data: components["schemas"]["AdminSession"];
+            /** Requestid */
+            requestId?: string;
+        };
         /** Envelope[AuditPage] */
         Envelope_AuditPage_: {
             data: components["schemas"]["AuditPage"];
@@ -760,6 +880,12 @@ export interface components {
             /** Requestid */
             requestId?: string;
         };
+        /** Envelope[LinkCheckResult] */
+        Envelope_LinkCheckResult_: {
+            data: components["schemas"]["LinkCheckResult"];
+            /** Requestid */
+            requestId?: string;
+        };
         /** Envelope[Market] */
         Envelope_Market_: {
             data: components["schemas"]["Market"];
@@ -769,6 +895,18 @@ export interface components {
         /** Envelope[ModerationResult] */
         Envelope_ModerationResult_: {
             data: components["schemas"]["ModerationResult"];
+            /** Requestid */
+            requestId?: string;
+        };
+        /** Envelope[RankSnapshotPage] */
+        Envelope_RankSnapshotPage_: {
+            data: components["schemas"]["RankSnapshotPage"];
+            /** Requestid */
+            requestId?: string;
+        };
+        /** Envelope[RankSnapshotTaken] */
+        Envelope_RankSnapshotTaken_: {
+            data: components["schemas"]["RankSnapshotTaken"];
             /** Requestid */
             requestId?: string;
         };
@@ -1031,6 +1169,28 @@ export interface components {
             /** Balance */
             balance?: number | null;
         };
+        /**
+         * LinkCheckResult
+         * @description 审核辅助：演示地址可达性探测结果。
+         */
+        LinkCheckResult: {
+            /** Url */
+            url: string;
+            /** Ok */
+            ok: boolean;
+            /** Status */
+            status?: number | null;
+            /**
+             * Latencyms
+             * @default 0
+             */
+            latencyMs: number;
+            /**
+             * Error
+             * @default
+             */
+            error: string;
+        };
         /** Market */
         Market: {
             /** Listed */
@@ -1065,6 +1225,40 @@ export interface components {
              * @enum {string}
              */
             status: "published" | "hidden";
+        };
+        /**
+         * RankSnapshotMeta
+         * @description 快照索引：只回哪一天、什么时候打的、当时什么阶段。
+         */
+        RankSnapshotMeta: {
+            /** Day */
+            day: string;
+            /** Takenat */
+            takenAt: string;
+            /** Phase */
+            phase: string;
+        };
+        /** RankSnapshotPage */
+        RankSnapshotPage: {
+            /** Items */
+            items: components["schemas"]["RankSnapshotMeta"][];
+            /** Total */
+            total: number;
+        };
+        /** RankSnapshotTaken */
+        RankSnapshotTaken: {
+            /** Day */
+            day: string;
+            /** Takenat */
+            takenAt: string;
+            /** Phase */
+            phase: string;
+            /** Listed */
+            listed: number;
+            /** Participants */
+            participants: number;
+            /** Works */
+            works: number;
         };
         /** RankedRow */
         RankedRow: {
@@ -3606,6 +3800,98 @@ export interface operations {
             };
         };
     };
+    adminLogin: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Device-Id"?: string | null;
+            };
+            path: {
+                /** @description 活动 id，vibe-2026 */
+                eventId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AdminLoginRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Envelope_AdminSession_"];
+                };
+            };
+            /** @description 参数或业务规则不通过 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 未登录或登录态失效 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 无权限 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 资源不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 状态冲突（重复投票、锁仓、已收盘等） */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 参数结构不合法（已统一包装，不使用默认 422） */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 操作过于频繁，按 Retry-After 退避 */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     reviews: {
         parameters: {
             query?: never;
@@ -3993,6 +4279,365 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Envelope_Settlement_"];
+                };
+            };
+            /** @description 参数或业务规则不通过 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 未登录或登录态失效 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 无权限 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 资源不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 状态冲突（重复投票、锁仓、已收盘等） */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 参数结构不合法（已统一包装，不使用默认 422） */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 操作过于频繁，按 Retry-After 退避 */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    exportSettlement: {
+        parameters: {
+            query?: {
+                /** @description 奖金总额（元）；不传则金额列留空，只出比例 */
+                totalPool?: number | null;
+            };
+            header?: {
+                "X-Device-Id"?: string | null;
+            };
+            path: {
+                /** @description 活动 id，vibe-2026 */
+                eventId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 参数或业务规则不通过 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 未登录或登录态失效 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 无权限 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 资源不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 状态冲突（重复投票、锁仓、已收盘等） */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 参数结构不合法（已统一包装，不使用默认 422） */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 操作过于频繁，按 Retry-After 退避 */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    checkWorkLink: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Device-Id"?: string | null;
+            };
+            path: {
+                workId: string;
+                /** @description 活动 id，vibe-2026 */
+                eventId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Envelope_LinkCheckResult_"];
+                };
+            };
+            /** @description 参数或业务规则不通过 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 未登录或登录态失效 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 无权限 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 资源不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 状态冲突（重复投票、锁仓、已收盘等） */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 参数结构不合法（已统一包装，不使用默认 422） */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 操作过于频繁，按 Retry-After 退避 */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    listSnapshots: {
+        parameters: {
+            query?: {
+                limit?: number;
+            };
+            header?: {
+                "X-Device-Id"?: string | null;
+            };
+            path: {
+                /** @description 活动 id，vibe-2026 */
+                eventId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Envelope_RankSnapshotPage_"];
+                };
+            };
+            /** @description 参数或业务规则不通过 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 未登录或登录态失效 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 无权限 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 资源不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 状态冲突（重复投票、锁仓、已收盘等） */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 参数结构不合法（已统一包装，不使用默认 422） */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 操作过于频繁，按 Retry-After 退避 */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    takeSnapshot: {
+        parameters: {
+            query?: {
+                /** @description 补打某天，格式 2026-12-28；不传则按今天 */
+                day?: string | null;
+            };
+            header?: {
+                "X-Device-Id"?: string | null;
+            };
+            path: {
+                /** @description 活动 id，vibe-2026 */
+                eventId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Envelope_RankSnapshotTaken_"];
                 };
             };
             /** @description 参数或业务规则不通过 */

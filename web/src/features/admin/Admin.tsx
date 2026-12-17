@@ -1,0 +1,560 @@
+import { useCallback, useEffect, useState } from "react";
+import styles from "./Admin.module.css";
+
+/**
+ * 运营后台：审核作品与评语、看可疑投票、开关盘、下载发奖名单、翻审计。
+ *
+ * 这里的请求不复用活动会话：后台用另一枚令牌（服务端 VIBE_ADMIN_SECRET 换来的），
+ * 免得运营一登录就把自己变成榜单上的投资人。所以下面直接裸 fetch，不进 openapi 客户端。
+ */
+
+const KEY = "vibe-admin-token";
+const API = "/api/v1/events/vibe-2026";
+
+type Envelope<T> = { data: T; error?: { error: { message: string } } };
+
+async function call<T>(path: string, init?: RequestInit): Promise<T> {
+  const token = localStorage.getItem(KEY) ?? "";
+  const response = await fetch(`${API}${path}`, {
+    ...init,
+    headers: {
+      "content-type": "application/json",
+      ...(token ? { authorization: `Bearer ${token}` } : {}),
+      ...(init?.headers ?? {}),
+    },
+  });
+  const text = await response.text();
+  const body = text ? (JSON.parse(text) as Envelope<T>) : ({ data: null } as Envelope<T>);
+  if (!response.ok || body.data == null)
+    throw new Error(body.error?.error.message ?? `请求失败（${response.status}）`);
+  return body.data;
+}
+
+type Tab = "review" | "risk" | "event" | "settle" | "audit";
+const tabs: [Tab, string][] = [
+  ["review", "作品审核"],
+  ["risk", "可疑投票"],
+  ["event", "活动开关"],
+  ["settle", "结算与快照"],
+  ["audit", "审计流水"],
+];
+
+export function AdminPage() {
+  const [token, setToken] = useState(() => localStorage.getItem(KEY) ?? "");
+  const [secret, setSecret] = useState("");
+  const [error, setError] = useState("");
+  const [tab, setTab] = useState<Tab>("review");
+
+  async function login() {
+    setError("");
+    try {
+      const response = await fetch(`${API}/admin/session`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ secret }),
+      });
+      const body = await response.json();
+      if (!response.ok || !body?.data?.token)
+        throw new Error(body?.error?.message ?? "登录失败");
+      localStorage.setItem(KEY, body.data.token);
+      setToken(body.data.token);
+      setSecret("");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "登录失败");
+    }
+  }
+
+  if (!token)
+    return (
+      <div className={styles.admin}>
+        <h1>运营后台</h1>
+        <section className="panel">
+          <p className={styles.hint}>
+            输入服务器上 `VIBE_ADMIN_SECRET` 配的运营密钥，换取 12 小时有效的后台令牌。
+          </p>
+          <div className={styles.row}>
+            <input
+              type="password"
+              value={secret}
+              placeholder="运营密钥"
+              onChange={(e) => setSecret(e.target.value)}
+              onKeyDown={(e) => e.key === "Enter" && void login()}
+            />
+            <button className="btn" onClick={() => void login()} disabled={!secret}>
+              进入
+            </button>
+          </div>
+          {error && <p className={styles.error}>{error}</p>}
+        </section>
+      </div>
+    );
+
+  return (
+    <div className={styles.admin}>
+      <div className={styles.top}>
+        <h1>运营后台</h1>
+        <button
+          className="btn alt"
+          onClick={() => {
+            localStorage.removeItem(KEY);
+            setToken("");
+          }}
+        >
+          退出
+        </button>
+      </div>
+      <nav className={styles.tabs}>
+        {tabs.map(([id, label]) => (
+          <button
+            key={id}
+            aria-current={tab === id ? "page" : undefined}
+            onClick={() => setTab(id)}
+          >
+            {label}
+          </button>
+        ))}
+      </nav>
+      {tab === "review" && <Review />}
+      {tab === "risk" && <Risk />}
+      {tab === "event" && <EventSwitch />}
+      {tab === "settle" && <Settle />}
+      {tab === "audit" && <Audit />}
+    </div>
+  );
+}
+
+function useLoad<T>(path: string, deps: unknown[] = []) {
+  const [data, setData] = useState<T | null>(null);
+  const [error, setError] = useState("");
+  const load = useCallback(() => {
+    call<T>(path)
+      .then((next) => {
+        setData(next);
+        setError("");
+      })
+      .catch((e: Error) => setError(e.message));
+  }, [path]);
+  useEffect(load, [...deps, load]);
+  return { data, error, reload: load };
+}
+
+type WorkAdmin = {
+  workId: string;
+  number: string;
+  title: string;
+  description?: string;
+  author: string;
+  demoUrl: string;
+  status?: string;
+};
+
+function Review() {
+  const queue = useLoad<{ works: WorkAdmin[]; reviews: ReviewItem[] }>("/admin/reviews");
+  const [note, setNote] = useState("");
+  const [checking, setChecking] = useState("");
+
+  async function decide(workId: string, approve: boolean) {
+    const reason = approve ? null : prompt("驳回原因（会显示给创作者）") ?? "内容不合规";
+    try {
+      await call(`/admin/works/${workId}/review`, {
+        method: "POST",
+        body: JSON.stringify({ approve, reason }),
+      });
+      setNote(approve ? "已通过并挂牌" : "已驳回");
+      queue.reload();
+    } catch (e) {
+      setNote(e instanceof Error ? e.message : "操作失败");
+    }
+  }
+
+  async function checkLink(workId: string) {
+    setChecking(workId);
+    try {
+      const result = await call<{ ok: boolean; status: number | null; error: string }>(
+        `/admin/works/${workId}/link-check`,
+      );
+      setNote(
+        result.ok
+          ? `演示地址可打开（HTTP ${result.status}）`
+          : `演示地址打不开：${result.error}`,
+      );
+    } catch (e) {
+      setNote(e instanceof Error ? e.message : "探测失败");
+    } finally {
+      setChecking("");
+    }
+  }
+
+  async function moderate(reviewId: string, action: "hide" | "restore") {
+    await call(`/admin/reviews/${reviewId}`, {
+      method: "POST",
+      body: JSON.stringify({ action }),
+    });
+    queue.reload();
+  }
+
+  if (queue.error) return <Sect error={queue.error} onRetry={queue.reload} />;
+  if (!queue.data) return <p className={styles.hint}>加载中…</p>;
+
+  return (
+    <Sect>
+      {note && <p className={styles.note}>{note}</p>}
+      <h2>待审作品（{queue.data.works.length}）</h2>
+      {!queue.data.works.length && <p className={styles.hint}>没有待审作品。</p>}
+      <ul className={styles.list}>
+        {queue.data.works.map((work) => (
+          <li key={work.workId}>
+            <div>
+              <b>
+                {work.number} {work.title}
+              </b>
+              <small>
+                {work.author} ·
+                <a href={work.demoUrl} target="_blank" rel="noreferrer">
+                  {work.demoUrl}
+                </a>
+              </small>
+              {work.description && <p>{work.description}</p>}
+            </div>
+            <div className={styles.acts}>
+              <button onClick={() => void checkLink(work.workId)} disabled={checking === work.workId}>
+                测可达
+              </button>
+              <button className="btn" onClick={() => void decide(work.workId, true)}>
+                通过
+              </button>
+              <button className="btn alt" onClick={() => void decide(work.workId, false)}>
+                驳回
+              </button>
+            </div>
+          </li>
+        ))}
+      </ul>
+
+      <h2>最新评语（{queue.data.reviews.length}）</h2>
+      <ul className={styles.list}>
+        {queue.data.reviews.map((row) => (
+          <li key={row.reviewId}>
+            <div>
+              <b>{row.comment}</b>
+              <small>
+                {row.nickname} · {row.number} {row.title}
+              </small>
+            </div>
+            <div className={styles.acts}>
+              <button onClick={() => void moderate(row.reviewId, "hide")}>隐藏</button>
+              <button onClick={() => void moderate(row.reviewId, "restore")}>恢复</button>
+            </div>
+          </li>
+        ))}
+      </ul>
+    </Sect>
+  );
+}
+
+type ReviewItem = {
+  reviewId: string;
+  workId: string;
+  title: string;
+  number: string;
+  nickname: string;
+  comment: string;
+};
+
+type RiskRow = {
+  investmentId: string;
+  accountId: string;
+  workId: string;
+  amount: number;
+  status: "valid" | "excluded";
+  flags: string[];
+  createdAt: string;
+};
+
+function Risk() {
+  const risk = useLoad<{ items: RiskRow[]; total: number }>("/admin/risk?limit=200");
+  const [note, setNote] = useState("");
+  if (risk.error) return <Sect error={risk.error} onRetry={risk.reload} />;
+  if (!risk.data) return <p className={styles.hint}>加载中…</p>;
+
+  async function exclude(id: string) {
+    if (!confirm("剔除这笔投票？票会退出榜单、钱退回投资人。")) return;
+    try {
+      await call(`/admin/investments/${id}/exclude`, { method: "POST" });
+      setNote("已剔除");
+      risk.reload();
+    } catch (e) {
+      setNote(e instanceof Error ? e.message : "操作失败");
+    }
+  }
+
+  return (
+    <Sect>
+      {note && <p className={styles.note}>{note}</p>}
+      <p className={styles.hint}>
+        命中风控信号的投票（同设备多号、评语雷同、短时高频等）。只标记不自动拦，需要人看。
+      </p>
+      {!risk.data.items.length && <p className={styles.hint}>暂时没有可疑投票。</p>}
+      <ul className={styles.list}>
+        {risk.data.items.map((row) => (
+          <li key={row.investmentId}>
+            <div>
+              <b>
+                {row.workId} · {row.amount} 票
+              </b>
+              <small>
+                {row.accountId} · {row.flags.join(" / ")} · {row.status}
+              </small>
+            </div>
+            <div className={styles.acts}>
+              {row.status === "valid" && (
+                <button className="btn alt" onClick={() => void exclude(row.investmentId)}>
+                  剔除
+                </button>
+              )}
+            </div>
+          </li>
+        ))}
+      </ul>
+    </Sect>
+  );
+}
+
+function EventSwitch() {
+  const [flags, setFlags] = useState<{
+    tradingEnabled: boolean;
+    awardsPublished: boolean;
+    headline: string;
+    pickOfTheDay: string;
+    phase: string;
+  } | null>(null);
+  const [headline, setHeadline] = useState("");
+  const [note, setNote] = useState("");
+
+  const load = useCallback(() => {
+    call<typeof flags>("/admin/event")
+      .then((next) => {
+        setFlags(next);
+        setHeadline(next?.headline ?? "");
+      })
+      .catch((e: Error) => setNote(e.message));
+  }, []);
+  useEffect(load, [load]);
+
+  async function patch(body: Record<string, unknown>) {
+    try {
+      await call("/admin/event", { method: "PATCH", body: JSON.stringify(body) });
+      setNote("已保存");
+      load();
+    } catch (e) {
+      setNote(e instanceof Error ? e.message : "保存失败");
+    }
+  }
+
+  if (!flags) return <p className={styles.hint}>{note || "加载中…"}</p>;
+  return (
+    <Sect>
+      {note && <p className={styles.note}>{note}</p>}
+      <p className={styles.hint}>当前阶段：{flags.phase}</p>
+      <div className={styles.row}>
+        <span>交易开关（关闭后停止投票）</span>
+        <button
+          className={flags.tradingEnabled ? "btn" : "btn alt"}
+          onClick={() => void patch({ tradingEnabled: !flags.tradingEnabled })}
+        >
+          {flags.tradingEnabled ? "开启中 · 点击关闭" : "已关闭 · 点击开启"}
+        </button>
+      </div>
+      <div className={styles.row}>
+        <span>放榜（开启后公开获奖名单）</span>
+        <button
+          className={flags.awardsPublished ? "btn" : "btn alt"}
+          onClick={() => void patch({ awardsPublished: !flags.awardsPublished })}
+        >
+          {flags.awardsPublished ? "已放榜 · 点击收回" : "未放榜 · 点击放榜"}
+        </button>
+      </div>
+      <div className={styles.row}>
+        <input
+          value={headline}
+          onChange={(e) => setHeadline(e.target.value)}
+          placeholder="今日快讯文案"
+        />
+        <button className="btn" onClick={() => void patch({ headline })}>
+          更新快讯
+        </button>
+      </div>
+    </Sect>
+  );
+}
+
+function Settle() {
+  const settlement = useLoad<{
+    ranked: { workId: string; votes: number }[];
+    creators: { workId: string; rank: number; share: number }[];
+    investors: { accountId: string; share: number }[];
+    creatorTotal: number;
+    investorTotal: number;
+  }>("/admin/settlement");
+  const snapshots = useLoad<{ items: { day: string; takenAt: string; phase: string }[] }>(
+    "/admin/snapshots",
+  );
+  const [pool, setPool] = useState("");
+  const [note, setNote] = useState("");
+
+  async function exportCsv() {
+    try {
+      const token = localStorage.getItem(KEY) ?? "";
+      const query = pool ? `?totalPool=${encodeURIComponent(pool)}` : "";
+      const response = await fetch(`${API}/admin/settlement/export${query}`, {
+        headers: { authorization: `Bearer ${token}` },
+      });
+      if (!response.ok) throw new Error(`导出失败（${response.status}）`);
+      const blob = await response.blob();
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `vibe-2026-settlement-${new Date().toISOString().slice(0, 10)}.csv`;
+      link.click();
+      URL.revokeObjectURL(url);
+      setNote("名单已下载");
+    } catch (e) {
+      setNote(e instanceof Error ? e.message : "导出失败");
+    }
+  }
+
+  async function takeSnapshot() {
+    try {
+      await call("/admin/snapshots", { method: "POST" });
+      setNote("已补打今天的快照");
+      snapshots.reload();
+    } catch (e) {
+      setNote(e instanceof Error ? e.message : "补打失败");
+    }
+  }
+
+  return (
+    <Sect>
+      {note && <p className={styles.note}>{note}</p>}
+      <h2>结算预览</h2>
+      {!settlement.data ? (
+        <p className={styles.hint}>{settlement.error || "加载中…"}</p>
+      ) : (
+        <>
+          <p className={styles.hint}>
+            创作者池占比 {(settlement.data.creatorTotal * 100).toFixed(0)}% · 投资人池占比{" "}
+            {(settlement.data.investorTotal * 100).toFixed(0)}%
+          </p>
+          <div className={styles.row}>
+            <input
+              value={pool}
+              onChange={(e) => setPool(e.target.value)}
+              placeholder="奖金总额（元），留空只出比例"
+              inputMode="numeric"
+            />
+            <button className="btn" onClick={() => void exportCsv()}>
+              下载发奖名单 CSV
+            </button>
+          </div>
+          <table className={styles.table}>
+            <thead>
+              <tr>
+                <th>创作者名次</th>
+                <th>作品</th>
+                <th>占奖金池</th>
+              </tr>
+            </thead>
+            <tbody>
+              {settlement.data.creators.map((row) => (
+                <tr key={`${row.workId}-${row.rank}`}>
+                  <td>{row.rank}</td>
+                  <td>{row.workId}</td>
+                  <td>{(row.share * 100).toFixed(0)}%</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </>
+      )}
+
+      <h2>每日快照</h2>
+      <div className={styles.row}>
+        <button onClick={() => void takeSnapshot()}>补打今天</button>
+      </div>
+      <ul className={styles.list}>
+        {(snapshots.data?.items ?? []).map((row) => (
+          <li key={row.day}>
+            <div>
+              <b>{row.day}</b>
+              <small>
+                {row.phase} · {row.takenAt}
+              </small>
+            </div>
+          </li>
+        ))}
+      </ul>
+    </Sect>
+  );
+}
+
+function Audit() {
+  const audit = useLoad<{
+    items: {
+      auditId: string;
+      action: string;
+      actorId: string | null;
+      target: string | null;
+      detail: string | null;
+      createdAt: string;
+    }[];
+    total: number;
+  }>("/admin/audit?limit=100");
+  if (audit.error) return <Sect error={audit.error} onRetry={audit.reload} />;
+  if (!audit.data) return <p className={styles.hint}>加载中…</p>;
+  return (
+    <Sect>
+      <p className={styles.hint}>共 {audit.data.total} 条，最近 100 条。</p>
+      <table className={styles.table}>
+        <thead>
+          <tr>
+            <th>动作</th>
+            <th>操作人</th>
+            <th>对象</th>
+            <th>详情</th>
+          </tr>
+        </thead>
+        <tbody>
+          {audit.data.items.map((row) => (
+            <tr key={row.auditId}>
+              <td>{row.action}</td>
+              <td>{row.actorId ?? "—"}</td>
+              <td>{row.target ?? "—"}</td>
+              <td>{row.detail ?? "—"}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </Sect>
+  );
+}
+
+function Sect({
+  children,
+  error,
+  onRetry,
+}: {
+  children?: React.ReactNode;
+  error?: string;
+  onRetry?: () => void;
+}) {
+  if (error)
+    return (
+      <section className={`panel ${styles.sect}`}>
+        <p className={styles.error}>
+          {error}
+          {onRetry && <button onClick={onRetry}>重试</button>}
+        </p>
+      </section>
+    );
+  return <section className={`panel ${styles.sect}`}>{children}</section>;
+}

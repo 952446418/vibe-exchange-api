@@ -54,6 +54,7 @@ const demoWorks: Work[] = [
 }));
 
 let balance = 300;
+let sharedToday = 0;
 let reallocationsUsed = 0;
 let newWorkNumber = demoWorks.length;
 const holdings = new Map<string, number>();
@@ -158,6 +159,24 @@ export const browserDemo = {
     return { investedWorks: holdings.size, inviteCode: "DEMO-FRIEND-CLICK" };
   },
   wallet,
+  // 纯浏览器演示里分享只走本地计数，够点通交互就行
+  shareIntent() {
+    return {
+      shareId: `demo-share-${Date.now()}`,
+      expiresAt: new Date(Date.now() + 30 * 60000).toISOString(),
+      remainingToday: Math.max(0, 3 - sharedToday),
+      link: `${location.origin}${location.pathname}#/?from=demo`,
+    };
+  },
+  shareClaim(shareId: string) {
+    if (!shareId) throw new Error("分享凭证无效");
+    const granted = sharedToday < 3 ? 1 : 0;
+    if (granted) {
+      sharedToday += 1;
+      balance += 100;
+    }
+    return { granted, todayGranted: sharedToday, dailyLimit: 3, balance };
+  },
   reallocate(body: { fromWorkId: string; toWorkId: string | null; amount: number }) {
     if (reallocationsUsed >= 3) throw new Error("改投次数已用完");
     if (Date.now() >= Date.parse("2026-12-28T00:00:00+08:00"))

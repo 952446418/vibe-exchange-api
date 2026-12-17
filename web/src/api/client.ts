@@ -2,8 +2,16 @@ import createClient from "openapi-fetch";
 import type { paths, operations } from "./schema";
 import { signIn } from "../components/auth";
 
+// 不是每个 200 都带 JSON 体（比如结算导出的 CSV 就是裸 Response），
+// 所以先取出 200 的 content，取不到就退化成 never，避免整片类型被拖垮
+type OkContent<K extends keyof operations> =
+  operations[K]["responses"] extends Record<200, infer R>
+    ? R extends { content: { "application/json": infer C } }
+      ? C
+      : never
+    : never;
 type Data<K extends keyof operations> =
-  operations[K]["responses"][200]["content"]["application/json"]["data"];
+  OkContent<K> extends { data: infer D } ? D : never;
 export type Rankings = Data<"getRankings">;
 export type Work = Data<"getWork">;
 export type WorkPage = Data<"listWorks">;
@@ -168,6 +176,17 @@ export const api = {
           header: { "Idempotency-Key": crypto.randomUUID() },
         },
         body: { comment },
+      }),
+    ),
+  shareIntent: () =>
+    browserDemo ? Promise.resolve(browserDemo.shareIntent()) : unwrap(
+      client.POST(`${base}/share/intents`, { params: { path } }),
+    ),
+  shareClaim: (shareId: string) =>
+    browserDemo ? Promise.resolve(browserDemo.shareClaim(shareId)) : unwrap(
+      client.POST(`${base}/share/claims`, {
+        params: { path },
+        body: { shareId },
       }),
     ),
   uploadAsset: async (data: string, type: string) => {

@@ -48,8 +48,11 @@ export function Header() {
           <NavLink viewTransition to={hallUrl} className={active}>
             挂牌大厅
           </NavLink>
-          <NavLink viewTransition to="/flow" className={active}>
-            创投流水
+          <NavLink viewTransition to="/rank" className={active}>
+            年度榜单
+          </NavLink>
+          <NavLink viewTransition to="/me" className={active}>
+            我的投资
           </NavLink>
         </nav>
         <div className="right">

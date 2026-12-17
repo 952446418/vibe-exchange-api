@@ -7,19 +7,26 @@
 from __future__ import annotations
 
 import csv
+import hmac
 import io
+import os
 import uuid
+from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, Query, Response
 
 from app.config import phase_at, runtime_flags
 from app.deps import API_PREFIX, ERROR_RESPONSES, AdminDep, require_event
 from app.domain.clock import iso, now
+from app.domain import linkcheck
 from app.domain.settlement import split_amount
 from app.domain.snapshot import take_snapshot as take_snapshot_now
-from app.errors import conflict, not_found
+from app.errors import conflict, forbidden, invalid, not_found
 from app.models import AuditRecord
 from app.schemas import (
+    AdminLoginRequest,
+    AdminSession,
+    LinkCheckResult,
     AdminReviewQueue,
     AuditPage,
     AuditRow,
@@ -42,6 +49,7 @@ from app.schemas import (
     WorkDecisionRequest,
     WorkDecisionResult,
 )
+from app.security import tokens
 from app.security.context import CtxDep
 from app.security.ratelimit import limiter
 from app.services import current_settlement
@@ -68,7 +76,7 @@ def _audit(
         AuditRecord(
             auditId=str(uuid.uuid4()),
             action=action,
-            actorId=admin.accountId,
+            actorId=getattr(admin, "accountId", "anonymous"),
             target=target,
             outcome=outcome,  # type: ignore[arg-type]
             detail=detail,
@@ -78,6 +86,31 @@ def _audit(
             requestId=ctx.requestId,
             createdAt=iso(now()),
         )
+    )
+
+
+@router.post(
+    "/admin/session",
+    response_model=Envelope[AdminSession],
+    summary="运营密钥换后台令牌（未配置 VIBE_ADMIN_SECRET 时关闭）",
+)
+def admin_session(payload: AdminLoginRequest, ctx: CtxDep) -> Envelope[AdminSession]:
+    """给运营用的最小登录方式：一个服务端密钥换 12 小时后台令牌。
+
+    为什么不复用活动账号：运营不该占用投资人额度，也不该因为一次误操作
+    把自己变成榜单上的「投资人」。没配密钥时这里直接 403，不留默认口令。
+    """
+    secret = os.getenv("VIBE_ADMIN_SECRET", "").strip()
+    if not secret:
+        raise forbidden("未配置运营密钥，后台登录已关闭")
+    # 按 IP 限速：密钥错误也走同一个额度，避免被当成口令爆破入口
+    limiter.hit("auth", account_id="", ip_hash=ctx.ipHash)
+    if not hmac.compare_digest(payload.secret, secret):
+        raise invalid("运营密钥不正确", "BAD_ADMIN_SECRET")
+    token, expires_at = tokens.issue("admin", admin=True)
+    _audit(ctx, admin=None, action="admin.login", detail="运营密钥登录")
+    return Envelope(
+        data=AdminSession(token=token, expiresAt=iso(datetime.fromtimestamp(expires_at, tz=timezone.utc)), accountId="admin")
     )
 
 
@@ -276,6 +309,32 @@ def export_settlement(
         media_type="text/csv; charset=utf-8",
         headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )
+
+
+@router.get(
+    "/admin/works/{workId}/link-check",
+    response_model=Envelope[LinkCheckResult],
+    summary="演示地址可达性探测（审核辅助，防 SSRF）",
+)
+def check_work_link(admin: AdminDep, ctx: CtxDep, workId: str) -> Envelope[LinkCheckResult]:
+    """审核时点一下，判断投稿填的演示地址是不是真能打开。
+
+    只做只读探测，不因为打不开就自动驳回——有些站点会拦机房 IP，
+    最终还是要人看一眼。探测本身记审计，出问题能回溯是谁探了哪个地址。
+    """
+    limiter.hit("admin", account_id=admin.accountId, ip_hash=ctx.ipHash)
+    record = store.get_work(workId)
+    if record is None:
+        raise not_found("作品不存在")
+    result = linkcheck.check(record.demoUrl)
+    _audit(
+        ctx,
+        admin,
+        action="work.linkcheck",
+        target=workId,
+        detail=f"{record.demoUrl} → {'可达' if result['ok'] else '不可达'} {result.get('status') or result.get('error')}",
+    )
+    return Envelope(data=LinkCheckResult(**result))
 
 
 @router.get(

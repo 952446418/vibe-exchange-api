@@ -8,6 +8,8 @@ import { Hero, Awards } from "./features/home/Hero";
 import { Ceremony } from "./features/home/Ceremony";
 import { Hall } from "./features/hall/Hall";
 import { FlowPage } from "./features/market/FlowPage";
+import { RankPage } from "./features/rank/Rank";
+import { MePage } from "./features/me/Me";
 import { Market } from "./features/market/Market";
 import { WorkDialog } from "./features/works/Work";
 import { SubmitPanel } from "./features/works/SubmitPanel";
@@ -34,6 +36,8 @@ const titles = {
   home: "2026 Vibe 年度小赏",
   hall: "挂牌大厅",
   flow: "创投流水",
+  rank: "年度榜单",
+  me: "我的投资",
 };
 export function EventPage({ page }: { page: keyof typeof titles }) {
   const home = page === "home";
@@ -49,7 +53,11 @@ export function EventPage({ page }: { page: keyof typeof titles }) {
       {home && <Hero />}
       {home && <Ceremony />}
       <main className={home ? "wrap home" : "wrap interior"}>
-        {page === "flow" ? (
+        {page === "rank" ? (
+          <RankPage />
+        ) : page === "me" ? (
+          <MePage />
+        ) : page === "flow" ? (
           <FlowPage />
         ) : (
           <>
