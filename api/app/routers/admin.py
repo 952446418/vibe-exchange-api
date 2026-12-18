@@ -106,6 +106,22 @@ router = APIRouter(
 )
 
 
+# 导出层的公式注入：昵称、作品名、评语都是用户自己能填的，Excel/WPS 打开
+# 以 = + - @ 开头的单元格会当公式执行（DDE 甚至能拉外部命令）。导出前统一加单引号，
+# 让它保持纯文本。数字、None 不动。
+_FORMULA_HEADS = ("=", "+", "-", "@", "\t", "\r")
+
+
+def _csv_safe(value: object) -> object:
+    if isinstance(value, str) and value.startswith(_FORMULA_HEADS):
+        return "'" + value
+    return value
+
+
+def _row(writer, cells) -> None:
+    writer.writerow([_csv_safe(cell) for cell in cells])
+
+
 def _actor_label(admin) -> str:
     """审计里的操作人：后台令牌是共用密钥，所以把登录时填的署名带上。
 
@@ -691,7 +707,7 @@ def export_settlement(
 
     buffer = io.StringIO()
     writer = csv.writer(buffer)
-    writer.writerow(
+    _row(writer,
         [
             "类型",
             "名次",
@@ -706,7 +722,7 @@ def export_settlement(
     for award in settlement.creators:
         work = works.get(award.workId)
         creator = accounts.get(work.authorId) if work else None
-        writer.writerow(
+        _row(writer,
             [
                 "创作者",
                 award.rank,
@@ -727,7 +743,7 @@ def export_settlement(
             f"×{hit.amount}"
             for hit in award.hits
         )
-        writer.writerow(
+        _row(writer,
             [
                 "投资人",
                 rank,
@@ -743,7 +759,7 @@ def export_settlement(
     # 金额按「实际写出去的行」累加，而不是直接抄总池：一个奖项都没发出去时，合计必须是 0.00，
     # 否则财务会以为要打出去一整池钱。
     awarded = settlement.creatorTotal + settlement.investorTotal
-    writer.writerow(
+    _row(writer,
         [
             "合计",
             "",
@@ -904,9 +920,9 @@ def export_audit(
     rows = store.audit_page(limit=limit, action=action)
     buffer = io.StringIO()
     writer = csv.writer(buffer)
-    writer.writerow(["时间", "动作", "操作人", "对象", "结果", "说明", "IP哈希", "设备", "请求ID"])
+    _row(writer, ["时间", "动作", "操作人", "对象", "结果", "说明", "IP哈希", "设备", "请求ID"])
     for row in rows:
-        writer.writerow(
+        _row(writer,
             [
                 row.createdAt,
                 row.action,
@@ -974,7 +990,9 @@ def _collect_users(
     if want and want not in ("creator", "investor", "both", "newcomer"):
         raise invalid("identity 只能是 creator / investor / both / newcomer")
     rows: list[UserRow] = []
-    for account in store.list_accounts():
+    accounts = store.list_accounts()
+    stats_by_uid = store.user_stats_many([a.accountId for a in accounts if a.accountId != "admin"])
+    for account in accounts:
         if account.accountId == "admin":
             # 运营账号不是活动用户，别让它出现在数据分析和人群圈选里
             continue
@@ -984,7 +1002,7 @@ def _collect_users(
             continue
         if keyword and keyword not in account.nickname.lower() and keyword not in account.accountId.lower():
             continue
-        stats = store.user_stats(account.accountId)
+        stats = stats_by_uid.get(account.accountId) or store.user_stats(account.accountId)
         has_work = stats.get("worksSubmitted", 0) > 0
         has_vote = stats["votesCast"] > 0 or stats["investedWorks"] > 0
         label = "both" if has_work and has_vote else "creator" if has_work else "investor" if has_vote else "newcomer"
@@ -1054,7 +1072,7 @@ def export_users(
     rows = _collect_users(q, source, flagged, identity)
     buffer = io.StringIO()
     writer = csv.writer(buffer)
-    writer.writerow(
+    _row(writer,
         [
             "用户ID",
             "昵称",
@@ -1074,7 +1092,7 @@ def export_users(
     )
     for row in rows:
         email = store.credentials(row.accountId).get("email") or ""
-        writer.writerow(
+        _row(writer,
             [
                 row.accountId,
                 row.nickname,
@@ -1506,12 +1524,12 @@ def export_comments(
 
     buffer = io.StringIO()
     writer = csv.writer(buffer)
-    writer.writerow(
+    _row(writer,
         ["时间", "作品编号", "作品名", "作者", "评语人", "评语", "字数", "票数", "状态"]
     )
     for inv in rows:
         work = works.get(inv.workId)
-        writer.writerow(
+        _row(writer,
             [
                 inv.createdAt,
                 work.number if work else "",

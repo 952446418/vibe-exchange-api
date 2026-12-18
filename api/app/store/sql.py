@@ -748,6 +748,77 @@ class SqlStore:
             "worksSubmitted": int(works or 0),
         }
 
+    def user_stats_many(self, uids: list[str]) -> dict[str, dict[str, int]]:
+        """一次算一批人的行为聚合。
+
+        后台用户页和导出是「一人六条 count」，500 人就是 3000 次查询；
+        开盘后名单变长时这一页会明显卡。改成按 account_id 分组的六个聚合，
+        查询次数与人数无关。
+        """
+        stats = {
+            uid: {
+                "investedWorks": 0,
+                "votesCast": 0,
+                "notesSpent": 0,
+                "reviewsWritten": 0,
+                "sharesClaimed": 0,
+                "worksSubmitted": 0,
+            }
+            for uid in uids
+        }
+        if not uids:
+            return stats
+        with db_session() as s:
+            holdings = s.execute(
+                select(HoldingRow.account_id, func.count())
+                .where(HoldingRow.account_id.in_(uids), HoldingRow.amount > 0)
+                .group_by(HoldingRow.account_id)
+            ).all()
+            votes = s.execute(
+                select(
+                    InvestmentRow.account_id,
+                    func.count(),
+                    func.coalesce(func.sum(InvestmentRow.amount), 0),
+                )
+                .where(
+                    InvestmentRow.account_id.in_(uids),
+                    InvestmentRow.status == "valid",
+                )
+                .group_by(InvestmentRow.account_id)
+            ).all()
+            reviews = s.execute(
+                select(ReviewRow.account_id, func.count())
+                .where(ReviewRow.account_id.in_(uids))
+                .group_by(ReviewRow.account_id)
+            ).all()
+            shares = s.execute(
+                select(ShareClaimRow.account_id, func.count())
+                .where(ShareClaimRow.account_id.in_(uids))
+                .group_by(ShareClaimRow.account_id)
+            ).all()
+            works = s.execute(
+                select(WorkRow.author_id, func.count())
+                .where(WorkRow.author_id.in_(uids))
+                .group_by(WorkRow.author_id)
+            ).all()
+        for uid, count in holdings:
+            if uid in stats:
+                stats[uid]["investedWorks"] = int(count or 0)
+        for uid, count, spent in votes:
+            if uid in stats:
+                stats[uid]["votesCast"] = int(count or 0)
+                stats[uid]["notesSpent"] = int(spent or 0)
+        for uid, count in reviews:
+            if uid in stats:
+                stats[uid]["reviewsWritten"] = int(count or 0)
+        for uid, count in shares:
+            if uid in stats:
+                stats[uid]["sharesClaimed"] = int(count or 0)
+        for uid, count in works:
+            if uid in stats:
+                stats[uid]["worksSubmitted"] = int(count or 0)
+        return stats
+
     # —— 后台账号 ——
 
     @staticmethod

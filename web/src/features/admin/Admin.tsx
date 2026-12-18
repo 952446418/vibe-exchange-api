@@ -807,10 +807,11 @@ const IDENTITY_FILTERS: { key: "" | UserRowItem["identity"]; label: string }[] =
 
 function Users() {
   const [who, setWho] = useState<"" | UserRowItem["identity"]>("");
-  const users = useLoad<{ items: UserRowItem[]; total: number }>(
-    `/admin/users?limit=200${who ? `&identity=${who}` : ""}`,
-    [who],
-  );
+  const [keyword, setKeyword] = useState("");
+  // 提交态和输入框分开：边打字边请求会把后端打满，也看不清结果
+  const [query, setQuery] = useState("");
+  const params = `limit=200${who ? `&identity=${who}` : ""}${query ? `&q=${encodeURIComponent(query)}` : ""}`;
+  const users = useLoad<{ items: UserRowItem[]; total: number }>(`/admin/users?${params}`, [who, query]);
   const [note, setNote] = useState("");
   const [armed, setArmed] = useState<string | null>(null);
   if (users.error) return <Sect error={users.error} onRetry={users.reload} />;
@@ -846,12 +847,34 @@ function Users() {
         共 {users.data.total} 个账号。身份按行为算：投过稿是创作者，投过票是投资人，两边都有就是双身份——标签只用来筛人，不锁能力。
         冻结只停「继续作恶」的能力，已投的票要不要退，去「可疑投票」单条剔除。
       </p>
-      <div className={styles.acts}>
+      <div className={styles.row}>
+        <input
+          placeholder="按昵称或用户 ID 查（回车）"
+          value={keyword}
+          onChange={(e) => setKeyword(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") setQuery(keyword.trim());
+          }}
+        />
+        <button className="btn" onClick={() => setQuery(keyword.trim())}>
+          查
+        </button>
+        {query && (
+          <button
+            className="btn alt"
+            onClick={() => {
+              setKeyword("");
+              setQuery("");
+            }}
+          >
+            清除
+          </button>
+        )}
         <button
           className="btn alt"
           onClick={() =>
             void download(
-              `/admin/users/export${who ? `?identity=${who}` : ""}`,
+              `/admin/users/export?${params}`,
               `vibe-2026-users${who ? `-${who}` : ""}.csv`,
             )
           }

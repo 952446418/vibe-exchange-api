@@ -394,6 +394,10 @@ class Store:
             del self.user_events[20000:]
         return record
 
+    def user_stats_many(self, uids: list[str]) -> dict[str, dict[str, int]]:
+        """内存实现没有查询开销，直接逐个复用已有口径即可。"""
+        return {uid: self.user_stats(uid) for uid in uids}
+
     def user_stats(self, uid: str) -> dict[str, int]:
         return {
             "investedWorks": self.distinct_holdings(uid),

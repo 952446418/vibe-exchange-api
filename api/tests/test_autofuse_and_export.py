@@ -153,3 +153,37 @@ def test_users_export_matches_filters_and_is_audited(client) -> None:
     audit = [row for row in store.audit_page(limit=50) if row.action == "users.export"]
     assert len(audit) == 2
     assert any("3 个用户" in (row.detail or "") for row in audit)
+
+
+def test_export_neutralizes_formula_cells(client) -> None:
+    """昵称是用户自己填的：导出后在 Excel/WPS 里不能变成公式。"""
+    evil = "=cmd|' /C calc'!A0"
+    reg = client.post(
+        f"{API}/auth/register",
+        json={"email": "evil@vibe.test", "password": "EvilPass1234", "nickname": evil},
+        headers={"X-Device-Id": "dev-evil"},
+    )
+    assert reg.status_code == 200, reg.text
+
+    csv_text = client.get(f"{API}/admin/users/export", headers=_owner(client)).text
+    rows = list(csv.reader(io.StringIO(csv_text.lstrip("\ufeff"))))
+    nick_cell = next(row[1] for row in rows[1:] if "cmd" in row[1])
+    assert nick_cell.startswith("'="), nick_cell
+    assert not nick_cell.startswith("=")
+
+
+def test_user_stats_many_matches_single(client) -> None:
+    """批量聚合必须和单人聚合同口径，否则用户页与导出会算出不同标签。"""
+    for i in range(3):
+        client.get(f"{API}/me", headers=auth(f"u-many-{i}"))
+    client.post(
+        f"{API}/works/w-001/investments",
+        headers=auth("u-many-0"),
+        json={"amount": 100, "comment": "批量聚合口径对齐用的一条评语，长度够"},
+    )
+    uids = ["u-many-0", "u-many-1", "u-many-2"]
+    many = store.user_stats_many(uids)
+    for uid in uids:
+        assert many[uid] == store.user_stats(uid)
+    # 不认识的 uid 也给一份零值，别让调用方拿到 KeyError
+    assert store.user_stats_many(["u-nobody"])["u-nobody"]["votesCast"] == 0
