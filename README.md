@@ -195,7 +195,7 @@ VIBE_CLOCK=2026-12-29T13:00:00+08:00 scripts/drill.sh   # 锁仓期：榜单隐�
 | --- | --- | --- |
 | 作品审核 | 待审作品通过/驳回、一键测演示地址可达、评语隐藏/恢复、在架作品停牌 | `POST /admin/works/{id}/review`、`GET /admin/works/{id}/link-check`、`POST /admin/reviews/{id}` |
 | 可疑投票 | 看命中风控信号的投票，一键剔除（票退榜、钱退回） | `GET /admin/risk`、`POST /admin/investments/{id}/exclude` |
-| 用户与封停 | 全部活动账号（来源/余额/已投票数/风控标记），一键冻结或解冻；只停继续投票、写评语、投稿，已投的票不动 | `GET /admin/users`、`POST /admin/users/{accountId}/status` |
+| 用户与封停 | 全部活动账号（来源/余额/已投票数/挂牌数/风控标记），可按**身份**筛（创作者/投资人/双身份/旁观，按行为派生、不锁能力），一键冻结或解冻；只停继续投票、写评语、投稿，已投的票不动 | `GET /admin/users`（`identity=`）、`POST /admin/users/{accountId}/status` |
 | 作品停牌 | 在架作品一键停牌，立刻停止注资、退出榜单与结算（票不退）；复核完恢复回榜 | `GET /admin/works?status=`、`POST /admin/works/{workId}/status` |
 | 活动开关 | 读/改交易开关、放榜、今日快讯；**改四个时间点（开盘/锁仓/截止/放榜）+ 发钞参数（初始张数、每日分享上限、挂牌截止），改完 10 秒内生效、不用重启** | `GET /admin/event`、`PATCH /admin/event`、`GET /admin/window`、`PATCH /admin/window`、`GET /admin/params`、`PATCH /admin/params` |
 | 结算与快照 | 结算比例预览、按奖金池下载 CSV、补打/查看每日快照 | `GET /admin/settlement`、`GET /admin/settlement/export`、`GET/POST /admin/snapshots` |
