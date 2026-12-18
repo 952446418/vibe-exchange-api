@@ -1552,7 +1552,7 @@ def mail_test(
     try:
         message_id = mailer.send_test(to)
     except mailer.MailError as exc:
-        _audit(ctx, actor, action="admin.mail_test", target=to, detail=str(exc)[:200], outcome="fail")
+        _audit(ctx, actor, action="admin.mail_test", target=to, detail=str(exc)[:200], outcome="rejected")
         raise invalid(f"发送失败：{exc}", "MAIL_SEND_FAILED") from None
     _audit(ctx, actor, action="admin.mail_test", target=to, detail="发送测试邮件")
     return Envelope(

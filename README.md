@@ -362,3 +362,11 @@ VIBE_CLOCK=2026-12-29T13:00:00+08:00 scripts/drill.sh   # 锁仓期：榜单隐�
 - 验证码：6 位、15 分钟、一次性、错 5 次作废、只存 sha256(uid+code) 摘要。
 - 限流：同一邮箱 1 小时 5 封、同一 IP 1 小时 20 次（后台「规则与限流」可调 `resetEmail`/`resetIp`）。
 - 防枚举：邮箱没注册过也回同一句话、不发信。
+
+### Resend 两个坑（2026-12-18 实际踩到）
+
+1. **必须显式带 User-Agent**。urllib 默认的 `Python-urllib/3.x` 会被 Resend 前面的
+   Cloudflare 判成爬虫，返回 `403` + `error code: 1010`，看起来像 Key 无效，其实跟 Key 无关；
+   `curl` 能通是因为它自带 UA。代码里已固定 `User-Agent: vibe-exchange/1.0`。
+2. `.env` 里 `VIBE_MAIL_FROM` 含 `<...>` 时必须加引号：不加的话 Docker 读得进去，
+   但 `set -a; . .env` 这种 shell 载入会直接语法报错，排查时会误以为配置没生效。

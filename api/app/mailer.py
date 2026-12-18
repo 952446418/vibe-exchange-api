@@ -77,6 +77,10 @@ def send(*, to: str, subject: str, text: str, html: str | None = None) -> str | 
         headers={
             "Authorization": f"Bearer {key}",
             "Content-Type": "application/json",
+            "Accept": "application/json",
+            # 必须显式带 UA：urllib 默认的 `Python-urllib/3.x` 会被 Resend 前面的
+            # Cloudflare 当成爬虫直接 403（返回 `error code: 1010`），跟 Key 无关
+            "User-Agent": "vibe-exchange/1.0 (+https://linkgen.dev)",
         },
         method="POST",
     )
