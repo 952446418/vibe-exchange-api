@@ -9,6 +9,7 @@
 
 from __future__ import annotations
 
+import hashlib
 from typing import Annotated, Literal
 
 from fastapi import Depends, Header, Path
@@ -16,7 +17,7 @@ from pydantic import BaseModel
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from app.config import EVENT_ID_ALIASES
-from app.errors import forbidden, need_login, not_found
+from app.errors import ApiError, forbidden, need_login, not_found
 from app.models import AccountRecord
 from app.schemas import ErrorEnvelope
 from app.security import tokens
@@ -68,6 +69,13 @@ def _resolve(token: str, ctx) -> tuple[AccountRecord, bool]:
     payload = tokens.verify(token)
     account_id = str(payload["sub"])
     account = store.account(account_id, None, device_id=ctx.deviceId, ip_hash=ctx.ipHash)
+    # 改过密码的账号，改之前的令牌一律作废：令牌是无状态的，不校验这一条，
+    # 令牌被人拿走后再改密码也拦不住（12 小时内照样能投票）。
+    stamp = store.password_stamp(account_id)
+    if stamp:
+        expected = hashlib.sha256(stamp.encode()).hexdigest()[:12]
+        if payload.get("pwd") != expected:
+            raise ApiError("NEED_LOGIN", "密码已修改，请重新登录", 401)
     is_admin = bool(payload.get("adm"))
     if is_admin:
         expected = tokens.admin_kid()

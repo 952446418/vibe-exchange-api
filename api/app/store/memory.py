@@ -206,6 +206,11 @@ class Store:
         data["passwordHash"] = password_hash
         data["passwordUpdatedAt"] = iso(now())
 
+    def password_stamp(self, uid: str) -> str | None:
+        """当前密码哈希：签发令牌时把它的摘要写进 payload，改密码后旧令牌即失效。"""
+        data = self.credentials_by_uid.get(uid)
+        return data.get("passwordHash") if data else None
+
     # —— 邮箱验证码（找回密码）——
 
     def save_email_code(
@@ -570,7 +575,6 @@ class Store:
             return None
         record.usedAt = iso(now())
         return record
-
     # —— 持仓 ——
 
     def holding(self, account_id: str, work_id: str) -> int:
@@ -591,6 +595,29 @@ class Store:
             self.holdings[(account_id, work_id)] = amount
         else:
             self.holdings.pop((account_id, work_id), None)
+
+    def add_holding(self, account_id: str, work_id: str, delta: int) -> int:
+        """原子增减持仓，返回变更后数量。"""
+        key = (account_id, work_id)
+        current = self.holdings.get(key, 0) + delta
+        if current > 0:
+            self.holdings[key] = current
+            return current
+        self.holdings.pop(key, None)
+        return 0
+
+    def try_take_holding(self, account_id: str, work_id: str, amount: int) -> bool:
+        """条件撤出持仓：够才扣，返回是否成功。"""
+        key = (account_id, work_id)
+        current = self.holdings.get(key, 0)
+        if amount <= 0 or current < amount:
+            return False
+        left = current - amount
+        if left > 0:
+            self.holdings[key] = left
+        else:
+            self.holdings.pop(key, None)
+        return True
 
     def votes_for(self, work_id: str) -> int:
         return sum(
@@ -699,6 +726,14 @@ class Store:
     def add_balance(self, uid: str, delta: int) -> int:
         record = self.accounts[uid]
         record.balance += delta
+        return record.balance
+
+    def try_spend(self, uid: str, amount: int) -> int | None:
+        """条件扣款：余额够才扣，返回扣后余额；不够返回 None。与 SQL 版语义一致。"""
+        record = self.accounts.get(uid)
+        if record is None or amount <= 0 or record.balance < amount:
+            return None
+        record.balance -= amount
         return record.balance
 
     def add_flags(self, uid: str, flags: list[str]) -> list[str]:

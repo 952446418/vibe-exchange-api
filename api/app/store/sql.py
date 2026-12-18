@@ -314,6 +314,28 @@ class SqlStore:
             s.flush()
             return row.balance
 
+    def try_spend(self, uid: str, amount: int) -> int | None:
+        """条件扣款：余额够才扣，返回扣后余额；不够返回 None。
+
+        为什么不「读余额-判断-写回」：两次并发投票（双击、网络重试）读到同一个
+        余额都能通过校验，后一次把余额压到 0，持仓却记了两笔，等于凭空造票。
+        条件 UPDATE 把判断和扣减放进一条语句，由数据库保证只成功一次。
+        """
+        if amount <= 0:
+            return None
+        with db_session() as s:
+            result = s.execute(
+                update(UserRow)
+                .where(UserRow.uid == uid, UserRow.balance >= amount)
+                .values(balance=UserRow.balance - amount)
+                .execution_options(synchronize_session=False)
+            )
+            if (result.rowcount or 0) != 1:
+                return None
+            s.expire_all()
+            row = s.get(UserRow, uid)
+            return int(row.balance) if row is not None else None
+
     def add_flags(self, uid: str, flags: list[str]) -> list[str]:
         if not flags:
             return []
@@ -407,8 +429,16 @@ class SqlStore:
             row.password_updated_at = _now()
             s.flush()
 
-    # —— 邮箱验证码（找回密码）——
+    def password_stamp(self, uid: str) -> str | None:
+        """当前密码哈希：签发令牌时把它的摘要写进 payload，改密码后旧令牌即失效。
 
+        不用 `password_updated_at` 做版本：同一秒内连续改两次密码时间戳相同，
+        那时旧令牌会活下来；哈希本身每次改都变，没有这个缝。
+        """
+        with db_session() as s:
+            return s.scalar(select(UserRow.password_hash).where(UserRow.uid == uid))
+
+    # —— 邮箱验证码（找回密码）——
     def save_email_code(
         self,
         uid: str,
@@ -1044,13 +1074,24 @@ class SqlStore:
     def redeem_share_intent(self, intent_id: str, account_id: str) -> ShareIntentRecord | None:
         stamp = _now()
         with db_session() as s:
+            # 条件更新抢占核销权：两个并发请求都会读到 used_at 为空，
+            # 只有 rowcount=1 的那个真正核销成功，另一个拿不到额外奖励。
+            result = s.execute(
+                update(ShareIntentRow)
+                .where(
+                    ShareIntentRow.intent_id == intent_id,
+                    ShareIntentRow.account_id == account_id,
+                    ShareIntentRow.used_at.is_(None),
+                    ShareIntentRow.expires_at > stamp,
+                )
+                .values(used_at=stamp)
+                .execution_options(synchronize_session=False)
+            )
+            if (result.rowcount or 0) != 1:
+                return None
             row = s.get(ShareIntentRow, intent_id)
-            if row is None or row.account_id != account_id or row.used_at is not None:
+            if row is None:
                 return None
-            if row.expires_at <= stamp:
-                return None
-            row.used_at = stamp
-            s.flush()
             return ShareIntentRecord(
                 intentId=row.intent_id,
                 accountId=row.account_id,
@@ -1202,6 +1243,60 @@ class SqlStore:
             elif row is not None:
                 s.delete(row)
 
+    def add_holding(self, account_id: str, work_id: str, delta: int) -> int:
+        """原子增减持仓，返回变更后数量。
+
+        读出来加完再写回，两次并发转入会互相覆盖（都从 0 读到 0，最后只留一笔），
+        所以加法交给数据库做 `amount = amount + delta`。
+        """
+        if delta == 0:
+            return self.holding(account_id, work_id)
+        with db_session() as s:
+            result = s.execute(
+                update(HoldingRow)
+                .where(
+                    HoldingRow.account_id == account_id,
+                    HoldingRow.work_id == work_id,
+                )
+                .values(amount=HoldingRow.amount + delta, updated_at=_now())
+                .execution_options(synchronize_session=False)
+            )
+            if (result.rowcount or 0) == 0:
+                if delta > 0:
+                    s.add(
+                        HoldingRow(
+                            account_id=account_id,
+                            work_id=work_id,
+                            amount=delta,
+                            updated_at=_now(),
+                        )
+                    )
+                    return delta
+                return 0
+            s.expire_all()
+            return self.holding(account_id, work_id)
+
+    def try_take_holding(self, account_id: str, work_id: str, amount: int) -> bool:
+        """条件撤出持仓：持仓够才扣，返回是否成功。
+
+        改投是「撤出 + 转入」两步，若先读持仓再写回，两次并发改投会把同一笔钱
+        退两遍（余额凭空变多）。判断和扣减同样交给一条条件 UPDATE。
+        """
+        if amount <= 0:
+            return False
+        with db_session() as s:
+            result = s.execute(
+                update(HoldingRow)
+                .where(
+                    HoldingRow.account_id == account_id,
+                    HoldingRow.work_id == work_id,
+                    HoldingRow.amount >= amount,
+                )
+                .values(amount=HoldingRow.amount - amount, updated_at=_now())
+                .execution_options(synchronize_session=False)
+            )
+            return (result.rowcount or 0) == 1
+
     def votes_for(self, work_id: str) -> int:
         with db_session() as s:
             return int(
@@ -1268,8 +1363,16 @@ class SqlStore:
                     )
                 )
             else:
-                held.amount += amount
-                held.updated_at = stamp
+                # 加法交给数据库：同一件作品允许重复注资时，读改写会丢一笔
+                s.execute(
+                    update(HoldingRow)
+                    .where(
+                        HoldingRow.account_id == account_id,
+                        HoldingRow.work_id == work_id,
+                    )
+                    .values(amount=HoldingRow.amount + amount, updated_at=stamp)
+                    .execution_options(synchronize_session=False)
+                )
 
             work = s.get(WorkRow, work_id)
             account = s.get(UserRow, account_id)

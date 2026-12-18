@@ -105,11 +105,13 @@ def issue(
     name: str | None = None,
     role: str | None = None,
     admin_id: str | None = None,
+    claims: dict[str, Any] | None = None,
 ) -> tuple[str, int]:
     """签发令牌，返回 (token, 过期时间戳)。
 
     `name` 只给后台令牌用：同一个运营密钥多人共用，审计里需要分清是谁动的手。
     名字只是「自称」，跟着令牌走，改不了历史记录。
+    `claims` 给调用方补附加声明（目前只有 `pwd`：签发时用户的密码版本）。
     """
     now_ts = int(time.time())
     ttl = max(60, min(int(ttl), MAX_TTL))
@@ -129,6 +131,8 @@ def issue(
             payload["adm_aid"] = admin_id
         if name:
             payload["adm_name"] = name.strip()[:24]
+    if claims:
+        payload.update({k: v for k, v in claims.items() if v is not None and k not in {"sub", "exp", "ver"}})
     body = _b64(json.dumps(payload, separators=(",", ":"), sort_keys=True).encode())
     return f"{VERSION}.{body}.{_sign(body)}", payload["exp"]
 

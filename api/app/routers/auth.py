@@ -83,9 +83,23 @@ def _utc(stamp: float) -> str:
     return datetime.fromtimestamp(stamp, tz=timezone.utc).isoformat().replace("+00:00", "Z")
 
 
+def _pwd_claim(account_id: str) -> dict[str, str]:
+    """把「签发时的密码版本」签进令牌：改密码后旧令牌当场失效，不用等 12 小时。
+
+    没有密码的账号（比如只走主站 SSO 的）不签这条，也不做校验。
+    """
+    stamp = store.password_stamp(account_id)
+    if not stamp:
+        return {}
+    return {"pwd": hashlib.sha256(stamp.encode()).hexdigest()[:12]}
+
+
 def _session(account: AccountRecord) -> Session:
     token, expires_at = tokens.issue(
-        account.accountId, admin=account.accountId == "admin", ttl=tokens.DEFAULT_TTL
+        account.accountId,
+        admin=account.accountId == "admin",
+        ttl=tokens.DEFAULT_TTL,
+        claims=_pwd_claim(account.accountId),
     )
     return Session(
         token=token,

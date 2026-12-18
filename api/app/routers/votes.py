@@ -103,7 +103,11 @@ def invest(
         )
     )
 
-    balance = store.add_balance(account.accountId, -amount)
+    # 条件扣款：余额判断和扣减在一条语句里完成，双击/重试不会把余额扣成负数，
+    # 也不会出现「余额 0 但持仓记了两笔」的凭空造票
+    balance = store.try_spend(account.accountId, amount)
+    if balance is None:
+        raise invalid("余额不足，无法完成这次注资", "INSUFFICIENT_BALANCE")
     store.add_ledger(
         account.accountId,
         "vote",
@@ -274,11 +278,11 @@ def reallocate(
     if to_work_id is None:
         assert_refund_keeps_diversification(store.distinct_holdings(account.accountId))
 
-    store.set_holding(account.accountId, from_work_id, from_amount - amount)
+    # 条件撤出：并发改投时只有一笔能撤走同一份持仓，避免退款退两遍
+    if not store.try_take_holding(account.accountId, from_work_id, amount):
+        raise invalid("改投金额超过该作品当前持仓", "REALLOCATE_OVER")
     if to_work_id:
-        store.set_holding(
-            account.accountId, to_work_id, store.holding(account.accountId, to_work_id) + amount
-        )
+        store.add_holding(account.accountId, to_work_id, amount)
         balance = account.balance
     else:
         balance = store.add_balance(account.accountId, amount)
