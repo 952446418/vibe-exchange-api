@@ -258,6 +258,7 @@ __all__ = [
     "AuditRow",
     "AwardGrantRow",
     "DeviceBindingRow",
+    "EmailTokenRow",
     "Base",
     "FeedRow",
     "HoldingRow",
@@ -310,6 +311,31 @@ class AdminUserRow(Base):
     created_at: Mapped[str] = mapped_column(String(40), nullable=False)
     last_login_at: Mapped[str | None] = mapped_column(String(40), nullable=True)
     created_by: Mapped[str | None] = mapped_column(String(48), nullable=True)
+
+
+class EmailTokenRow(Base):
+    """邮箱验证码：目前只有「找回密码」一种用途。
+
+    只存**摘要**不存明文（数据库被拖走也换不出验证码）；同一 (uid, purpose) 只保留
+    最新一条未用记录，重发即覆盖，避免旧码还能用。`attempts` 用来挡暴力试码——
+    6 位纯数字只有一百万种，不限次数十来分钟就能撞开。
+    """
+
+    __tablename__ = "event_email_tokens"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    uid: Mapped[str] = mapped_column(String(64), index=True)
+    email: Mapped[str] = mapped_column(String(190))
+    # reset=找回密码；以后要加「验证邮箱」「换邮箱」就往这里加值
+    purpose: Mapped[str] = mapped_column(String(24), default="reset")
+    code_hash: Mapped[str] = mapped_column(String(64))
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+    ip_hash: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    expires_at: Mapped[str] = mapped_column(String(40))
+    used_at: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    created_at: Mapped[str] = mapped_column(String(40))
+
+    __table_args__ = (Index("ix_email_tokens_uid_purpose", "uid", "purpose", "created_at"),)
 
 
 class DeviceBindingRow(Base):

@@ -60,6 +60,16 @@ export function loginAccount(email: string, password: string): Promise<Session> 
   return post<Session>("/auth/login", { email, password });
 }
 
+/** 找回密码第一步：把 6 位验证码发到邮箱。邮箱没注册过也回成功，前端不要据此提示「账号不存在」。 */
+export function forgotPassword(email: string): Promise<{ sent: boolean; expiresInMinutes: number }> {
+  return post<{ sent: boolean; expiresInMinutes: number }>("/auth/password/forgot", { email });
+}
+
+/** 找回密码第二步：验证码换新密码，成功直接拿到登录态。 */
+export function resetPassword(email: string, code: string, password: string): Promise<Session> {
+  return post<Session>("/auth/password/reset", { email, code, password });
+}
+
 export function readCredentials(token: string): Promise<Credentials> {
   return fetch(`${BASE}/auth/credentials`, {
     headers: { authorization: `Bearer ${token}` },

@@ -1,11 +1,17 @@
 import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { loginAccount, registerAccount, applySession } from "../api/account";
+import {
+  forgotPassword,
+  loginAccount,
+  registerAccount,
+  resetPassword,
+  applySession,
+} from "../api/account";
 import styles from "./AccountForm.module.css";
 
-type Mode = "login" | "register";
+type Mode = "login" | "register" | "forgot";
 
-/** 邮箱密码登录/注册。活动内唯一账号入口，不依赖主站。 */
+/** 邮箱密码登录/注册/找回密码。活动内唯一账号入口，不依赖主站。 */
 export function AccountForm({
   title = "登录活动",
   hint,
@@ -20,8 +26,19 @@ export function AccountForm({
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [nickname, setNickname] = useState("");
+  const [code, setCode] = useState("");
+  const [codeSent, setCodeSent] = useState(false);
+  const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+
+  function switchMode(next: Mode) {
+    setMode(next);
+    setError("");
+    setNote("");
+    setCode("");
+    setCodeSent(false);
+  }
 
   async function submit(event: React.FormEvent) {
     event.preventDefault();
@@ -29,14 +46,24 @@ export function AccountForm({
     setBusy(true);
     setError("");
     try {
+      if (mode === "forgot" && !codeSent) {
+        const sent = await forgotPassword(email.trim());
+        setCodeSent(true);
+        setNote(`验证码已发到 ${email.trim()}，${sent.expiresInMinutes} 分钟内有效。没收到先看垃圾箱。`);
+        return;
+      }
+
       const session =
         mode === "login"
           ? await loginAccount(email.trim(), password)
-          : await registerAccount({
-              email: email.trim(),
-              password,
-              nickname: nickname.trim(),
-            });
+          : mode === "register"
+            ? await registerAccount({
+                email: email.trim(),
+                password,
+                nickname: nickname.trim(),
+              })
+            : await resetPassword(email.trim(), code.trim(), password);
+
       applySession(session);
       for (const key of [["wallet"], ["investorReport"], ["myWorks"], ["walletLedger"]])
         void cache.invalidateQueries({ queryKey: key });
@@ -48,6 +75,16 @@ export function AccountForm({
     }
   }
 
+  const submitLabel = busy
+    ? "处理中…"
+    : mode === "login"
+      ? title
+      : mode === "register"
+        ? "注册并领 3 张百元大钞"
+        : codeSent
+          ? "重置密码并登录"
+          : "发送验证码";
+
   return (
     <form className={styles.form} onSubmit={submit}>
       <div className={styles.tabs} role="tablist" aria-label="登录方式">
@@ -56,10 +93,7 @@ export function AccountForm({
           role="tab"
           aria-selected={mode === "login"}
           className={mode === "login" ? styles.tabOn : styles.tab}
-          onClick={() => {
-            setMode("login");
-            setError("");
-          }}
+          onClick={() => switchMode("login")}
         >
           登录
         </button>
@@ -68,14 +102,12 @@ export function AccountForm({
           role="tab"
           aria-selected={mode === "register"}
           className={mode === "register" ? styles.tabOn : styles.tab}
-          onClick={() => {
-            setMode("register");
-            setError("");
-          }}
+          onClick={() => switchMode("register")}
         >
           注册
         </button>
       </div>
+
       <label className={styles.field}>
         <span>邮箱</span>
         <input
@@ -87,18 +119,38 @@ export function AccountForm({
           placeholder="you@example.com"
         />
       </label>
-      <label className={styles.field}>
-        <span>密码</span>
-        <input
-          type="password"
-          autoComplete={mode === "login" ? "current-password" : "new-password"}
-          required
-          minLength={8}
-          value={password}
-          onChange={(e) => setPassword(e.target.value)}
-          placeholder="至少 8 位，含字母和数字"
-        />
-      </label>
+
+      {mode === "forgot" && codeSent && (
+        <label className={styles.field}>
+          <span>验证码</span>
+          <input
+            type="text"
+            inputMode="numeric"
+            autoComplete="one-time-code"
+            required
+            maxLength={6}
+            value={code}
+            onChange={(e) => setCode(e.target.value.replace(/\D/g, ""))}
+            placeholder="邮件里的 6 位数字"
+          />
+        </label>
+      )}
+
+      {(mode !== "forgot" || codeSent) && (
+        <label className={styles.field}>
+          <span>{mode === "forgot" ? "新密码" : "密码"}</span>
+          <input
+            type="password"
+            autoComplete={mode === "login" ? "current-password" : "new-password"}
+            required
+            minLength={8}
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            placeholder="至少 8 位，含字母和数字"
+          />
+        </label>
+      )}
+
       {mode === "register" && (
         <label className={styles.field}>
           <span>昵称（选填）</span>
@@ -111,10 +163,26 @@ export function AccountForm({
           />
         </label>
       )}
+
       <button className="btn" type="submit" disabled={busy}>
-        {busy ? "处理中…" : mode === "login" ? title : "注册并领 3 张百元大钞"}
+        {submitLabel}
       </button>
-      {hint && <p className={styles.hint}>{hint}</p>}
+
+      {mode === "forgot" ? (
+        <button type="button" className={styles.tab} onClick={() => switchMode("login")}>
+          返回登录
+        </button>
+      ) : (
+        <button type="button" className={styles.tab} onClick={() => switchMode("forgot")}>
+          忘记密码？
+        </button>
+      )}
+
+      {mode === "forgot" && !codeSent && (
+        <p className={styles.hint}>填注册邮箱，我们发一封带 6 位验证码的信；改完密码直接登录。</p>
+      )}
+      {note && <p className={styles.hint}>{note}</p>}
+      {hint && mode !== "forgot" && <p className={styles.hint}>{hint}</p>}
       {error && (
         <p className={styles.error} role="alert">
           {error}

@@ -27,6 +27,7 @@ from app.db.tables import (
     AwardGrantRow,
     Base,
     DeviceBindingRow,
+    EmailTokenRow,
     FeedRow,
     HoldingRow,
     IdempotencyRow,
@@ -394,6 +395,85 @@ class SqlStore:
             row.email = email
             row.password_hash = password_hash
             row.password_updated_at = _now()
+            s.flush()
+
+    def set_password(self, uid: str, password_hash: str) -> None:
+        """只改密码不动邮箱（找回密码用）。"""
+        with db_session() as s:
+            row = s.get(UserRow, uid)
+            if row is None:
+                raise ValueError("NO_USER")
+            row.password_hash = password_hash
+            row.password_updated_at = _now()
+            s.flush()
+
+    # —— 邮箱验证码（找回密码）——
+
+    def save_email_code(
+        self,
+        uid: str,
+        email: str,
+        purpose: str,
+        code_hash: str,
+        expires_at: str,
+        ip_hash: str | None = None,
+    ) -> None:
+        """写新码：先把同 (uid, purpose) 的旧记录删掉，保证只有最新的能验。"""
+        stamp = _now()
+        with db_session() as s:
+            s.execute(
+                delete(EmailTokenRow).where(
+                    EmailTokenRow.uid == uid, EmailTokenRow.purpose == purpose
+                )
+            )
+            s.add(
+                EmailTokenRow(
+                    id=str(uuid.uuid4()),
+                    uid=uid,
+                    email=(email or "").strip().lower(),
+                    purpose=purpose,
+                    code_hash=code_hash,
+                    attempts=0,
+                    ip_hash=ip_hash,
+                    expires_at=expires_at,
+                    used_at=None,
+                    created_at=stamp,
+                )
+            )
+
+    def email_code_state(self, uid: str, purpose: str) -> dict | None:
+        with db_session() as s:
+            row = s.execute(
+                select(EmailTokenRow)
+                .where(EmailTokenRow.uid == uid, EmailTokenRow.purpose == purpose)
+                .order_by(EmailTokenRow.created_at.desc())
+                .limit(1)
+            ).scalar_one_or_none()
+            if row is None:
+                return None
+            return {
+                "email": row.email,
+                "codeHash": row.code_hash,
+                "attempts": row.attempts,
+                "expiresAt": row.expires_at,
+                "ipHash": row.ip_hash,
+                "usedAt": row.used_at,
+                "createdAt": row.created_at,
+            }
+
+    def note_email_code_attempt(self, uid: str, purpose: str, *, success: bool) -> None:
+        with db_session() as s:
+            row = s.execute(
+                select(EmailTokenRow)
+                .where(EmailTokenRow.uid == uid, EmailTokenRow.purpose == purpose)
+                .order_by(EmailTokenRow.created_at.desc())
+                .limit(1)
+            ).scalar_one_or_none()
+            if row is None:
+                return
+            row.attempts = int(row.attempts or 0) + 1
+            if success:
+                row.used_at = _now()
             s.flush()
 
     def uid_for_identity(self, provider: str, external_id: str) -> str | None:

@@ -60,7 +60,8 @@ type Tab =
   | "settle"
   | "copy"
   | "audit"
-  | "accounts";
+  | "accounts"
+  | "mail";
 const tabs: [Tab, string][] = [
   ["review", "作品审核"],
   ["risk", "可疑投票"],
@@ -72,6 +73,7 @@ const tabs: [Tab, string][] = [
   ["copy", "规则与限流"],
   ["audit", "审计流水"],
   ["accounts", "后台账号"],
+  ["mail", "邮件通道"],
 ];
 
 type AdminMe = {
@@ -310,6 +312,7 @@ export function AdminPage() {
         {tab === "copy" && <CopyAndLimits />}
         {tab === "audit" && <Audit />}
         {tab === "accounts" && isOwner && <Accounts selfId={me?.id ?? null} />}
+        {tab === "mail" && <MailChannel />}
         <p className={styles.foot}>
           后台所有写操作都留审计（谁、什么时候、改了什么），可疑投票与封停可恢复；不确定就先去「审计流水」看一眼。
           奖池、结算导出与后台账号只有超级管理员能动。
@@ -1819,6 +1822,9 @@ const LIMIT_LABELS: [string, string][] = [
   ["signupGuestNet", "开号 · 游客 · 同网段"],
   ["signupGuestDevice", "开号 · 游客 · 同设备"],
   ["signupAlertPerHour", "全站每小时新号告警线"],
+  ["loginEmail", "登录 · 同一邮箱（15 分钟）"],
+  ["resetEmail", "找回密码 · 同一邮箱（1 小时）"],
+  ["resetIp", "找回密码 · 同 IP（1 小时）"],
 ];
 
 /**
@@ -2126,6 +2132,89 @@ function CopyAndLimits() {
         </div>
       </Sect>
     </>
+  );
+}
+
+/** 邮件通道：Resend 有没有配好、发件人是谁、能不能发一封测试信。 */
+function MailChannel() {
+  const [state, setState] = useState<{
+    enabled: boolean;
+    mocked: boolean;
+    sender: string;
+    reason: string;
+  } | null>(null);
+  const [error, setError] = useState("");
+  const [to, setTo] = useState("");
+  const [note, setNote] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  const load = useCallback(() => {
+    setError("");
+    call<{ enabled: boolean; mocked: boolean; sender: string; reason: string }>(
+      "/admin/mail/status",
+    )
+      .then(setState)
+      .catch((e) => setError(e instanceof Error ? e.message : "读取失败"));
+  }, []);
+
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  async function sendTest() {
+    if (busy || !to.trim()) return;
+    setBusy(true);
+    setError("");
+    setNote("");
+    try {
+      const result = await call<{ messageId: string | null; message: string }>("/admin/mail/test", {
+        method: "POST",
+        body: JSON.stringify({ to: to.trim() }),
+      });
+      setNote(`${result.message}${result.messageId ? `（id ${result.messageId}）` : ""}`);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "发送失败");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Sect error={error} onRetry={load}>
+      <h2>邮件通道（Resend）</h2>
+      <p className={styles.hint}>
+        找回密码的验证码走这条通道。Key 在服务器 .env 的 <code>VIBE_RESEND_API_KEY</code>
+        ，换 Key 要重启 api 容器；这里只负责看状态和自己发一封测试信。
+      </p>
+      <table className={styles.table}>
+        <tbody>
+          <tr>
+            <th>状态</th>
+            <td>{state === null ? "读取中…" : state.enabled ? "已就绪" : `未配置（${state.reason}）`}</td>
+          </tr>
+          <tr>
+            <th>发件人</th>
+            <td>{state?.sender || "—"}</td>
+          </tr>
+          <tr>
+            <th>模式</th>
+            <td>{state?.mocked ? "mock（只打日志，不发真信）" : "真实发信"}</td>
+          </tr>
+        </tbody>
+      </table>
+      <div className={styles.row}>
+        <input
+          type="email"
+          placeholder="收测试信的邮箱"
+          value={to}
+          onChange={(e) => setTo(e.target.value)}
+        />
+        <button className="btn" disabled={busy || !state?.enabled} onClick={() => void sendTest()}>
+          {busy ? "发送中…" : "发送测试"}
+        </button>
+      </div>
+      {note && <p className={styles.hint}>{note}</p>}
+    </Sect>
   );
 }
 

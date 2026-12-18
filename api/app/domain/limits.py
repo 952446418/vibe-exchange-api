@@ -45,6 +45,10 @@ FIELDS: dict[str, tuple[int, int, int]] = {
     "signupAlertPerHour": (500, 1, 1000000),
     # 同一邮箱的登录尝试上限（15 分钟窗口）：防「换 IP 慢慢试密码」
     "loginEmail": (10, 3, 1000),
+    # 找回密码：同一邮箱 1 小时最多要 5 次码（防拿别人邮箱刷信、烧 Resend 额度）
+    "resetEmail": (5, 1, 100),
+    # 同一 IP 1 小时最多 20 次（正常用户不会反复点，脚本换邮箱刷才会）
+    "resetIp": (20, 1, 1000),
 }
 
 ENV_NAMES: dict[str, str] = {

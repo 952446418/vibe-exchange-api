@@ -342,3 +342,23 @@ VIBE_CLOCK=2026-12-29T13:00:00+08:00 scripts/drill.sh   # 锁仓期：榜单隐�
 - 不能用 `sed -i`（会换 inode，容器里仍读旧文件，表现为改了配置但 `client_max_body_size` 还是老值）。要写就用 `cat 新文件 > 目标文件` 原地覆盖。
 - 重建容器**必须带 `-f compose.yml`**：默认会加载 `compose.override.yml`（本地开发配置），把 frontend 的 `ports` 覆盖成只有 5173、并且 build 成 vite dev 目标，结果是 80/443 全部下线。
   正确命令：`docker compose -f compose.yml up -d --no-deps --build --force-recreate frontend`。
+- 重启前先确认 `compose.yml` 的 frontend `volumes` 里还有
+  `./nginx-extra/vibe-ip.conf:/etc/nginx/conf.d/zz-vibe-ip.conf:ro`。这行被删过一次：
+  容器照常起、esa 站点照常 200，但 `/vibe/` 与 `/api/` 会静默落到 `default.conf`
+  反代到 esa 后端，表现是 404 `{"detail":"Not Found"}`。`docker exec esa-frontend-1 ls /etc/nginx/conf.d/`
+  里看不到 `zz-vibe-ip.conf` 就是这个问题。
+
+## 邮件（Resend）：找回密码验证码
+
+只发事务邮件，不群发——`mail.lilipear.com` 的信誉是所有应用共用的。
+
+- 配置：服务器 `.env` 里 `VIBE_RESEND_API_KEY=re_...`（Resend 后台给本项目单独建的 Key，
+  Sending access，域名限定 `mail.lilipear.com`），`VIBE_MAIL_FROM` 不填就用
+  `LinkGen 2026 Vibe 年度小赏 <vibe@mail.lilipear.com>`。改完重启 api 容器。
+- 没配 Key 也能启动：`/auth/password/forgot` 照常回「已发送」，只是不会真发信；
+  后台「邮件通道」页会显示未配置，可以用那里的「发送测试」自查。
+- 接口：`POST /auth/password/forgot {email}` → `POST /auth/password/reset {email, code, password}`，
+  成功直接回登录态。找回入口在「我的 → 登录」表单的「忘记密码？」。
+- 验证码：6 位、15 分钟、一次性、错 5 次作废、只存 sha256(uid+code) 摘要。
+- 限流：同一邮箱 1 小时 5 封、同一 IP 1 小时 20 次（后台「规则与限流」可调 `resetEmail`/`resetIp`）。
+- 防枚举：邮箱没注册过也回同一句话、不发信。

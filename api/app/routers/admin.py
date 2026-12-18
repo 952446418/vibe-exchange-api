@@ -54,6 +54,9 @@ from app.schemas import (
     AdminLoginRequest,
     AdminSession,
     LinkCheckResult,
+    MailStatus,
+    MailTestRequest,
+    MailTestResult,
     AdminReviewQueue,
     AdminWorkPage,
     AuditPage,
@@ -84,6 +87,7 @@ from app.schemas import (
     WorkStatusRequest,
     WorkStatusResult,
 )
+from app import mailer
 from app.security import password as pwd
 from app.security import tokens
 from app.security.context import CtxDep
@@ -1508,3 +1512,49 @@ def broadcast(admin: AdminDep, ctx: CtxDep) -> Envelope[BroadcastCopy]:
 
     _audit(ctx, admin, action="broadcast.generate", detail=f"{day} / {phase}")
     return Envelope(data=BroadcastCopy(day=day, phase=phase, text=text, stats=stats))
+
+
+# —— 邮件通道（Resend）——
+
+@router.get(
+    "/admin/mail/status",
+    response_model=Envelope[MailStatus],
+    summary="发信通道状态（有没有配 Key、发件人是谁）",
+)
+def mail_status(actor: AdminActorDep, ctx: CtxDep) -> Envelope[MailStatus]:
+    limiter.hit("admin", account_id="admin", ip_hash=ctx.ipHash)
+    state = mailer.status()
+    return Envelope(
+        data=MailStatus(
+            enabled=bool(state["enabled"]),
+            mocked=bool(state["mocked"]),
+            sender=str(state["from"]),
+            reason=str(state["reason"]),
+        )
+    )
+
+
+@router.post(
+    "/admin/mail/test",
+    response_model=Envelope[MailTestResult],
+    summary="发一封测试信（验证 Key 与发件域名）",
+)
+def mail_test(
+    payload: MailTestRequest, actor: AdminActorDep, ctx: CtxDep
+) -> Envelope[MailTestResult]:
+    limiter.hit("admin", account_id="admin", ip_hash=ctx.ipHash)
+    to = pwd.normalize_email(payload.to)
+    problem = pwd.check_email(to)
+    if problem:
+        raise invalid(problem)
+    if not mailer.enabled():
+        raise invalid("还没配置 VIBE_RESEND_API_KEY，发不了信", "MAIL_NOT_CONFIGURED")
+    try:
+        message_id = mailer.send_test(to)
+    except mailer.MailError as exc:
+        _audit(ctx, actor, action="admin.mail_test", target=to, detail=str(exc)[:200], outcome="fail")
+        raise invalid(f"发送失败：{exc}", "MAIL_SEND_FAILED") from None
+    _audit(ctx, actor, action="admin.mail_test", target=to, detail="发送测试邮件")
+    return Envelope(
+        data=MailTestResult(ok=True, messageId=message_id, message="已交给 Resend，收不到先查垃圾箱")
+    )

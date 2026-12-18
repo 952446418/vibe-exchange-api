@@ -16,11 +16,11 @@ from __future__ import annotations
 import hashlib
 import os
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from typing import Annotated
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, BackgroundTasks, Depends
 from fastapi.security import HTTPAuthorizationCredentials
 
 from app.deps import (
@@ -31,11 +31,16 @@ from app.deps import (
     bearer_scheme,
     require_event,
 )
+from app import mailer
 from app.domain import limits as limits_domain
+from app.domain.clock import iso, now
 from app.errors import forbidden, invalid, need_login, rate_limited
 from app.models import AccountRecord, AuditRecord
 from app.schemas import (
     BindRequest,
+    ForgotPasswordRequest,
+    PasswordResetSent,
+    ResetPasswordRequest,
     CredentialsRequest,
     CredentialsView,
     Envelope,
@@ -61,6 +66,11 @@ router = APIRouter(
 )
 
 MODES = {"sso", "local", "both"}
+
+# 找回密码：6 位码 15 分钟有效，一个码最多试 5 次
+RESET_PURPOSE = "reset"
+RESET_TTL_MINUTES = 15
+RESET_MAX_ATTEMPTS = 5
 
 
 def identity_mode() -> str:
@@ -273,6 +283,117 @@ def bind_identity(payload: BindRequest, account: AccountDep, ctx: CtxDep) -> Env
         account.accountId, identity.provider, identity.externalId, identity.nickname
     )
     store.touch_user(account.accountId)
+    return Envelope(data=_session(store.account(account.accountId)))
+
+
+def _deliver_code(to: str, code: str) -> None:
+    """后台线程里发信。发不出去只记日志：不能因为发信失败让接口回 500，
+    否则「这个邮箱有没有注册」就通过报错被探出来了。"""
+    try:
+        mailer.send_reset_code(to, code, RESET_TTL_MINUTES)
+    except mailer.MailError as exc:
+        print(f"[mail] 验证码发送失败 to={to} err={exc}")
+
+
+def _code_key(email: str) -> str:
+    return "auth:reset:" + hashlib.sha256(email.encode()).hexdigest()[:16]
+
+
+@router.post(
+    "/auth/password/forgot",
+    response_model=Envelope[PasswordResetSent],
+    summary="找回密码：把验证码发到邮箱",
+)
+def forgot_password(
+    payload: ForgotPasswordRequest, ctx: CtxDep, background: BackgroundTasks
+) -> Envelope[PasswordResetSent]:
+    """无论邮箱注没注册过，都回同一句话。
+
+    两条限流：同一邮箱每小时 5 封、同一 IP 每小时 20 次。前者防拿别人邮箱刷信
+    （顺手烧 Resend 每天 100 封的额度），后者防换邮箱刷。
+    """
+    limiter.hit("auth", account_id=None, ip_hash=ctx.ipHash)
+    email = pwd.normalize_email(payload.email)
+    if pwd.check_email(email):
+        raise invalid("邮箱格式不对")
+
+    allowed, retry = limiter.allowance(
+        f"auth:reset:ip:{ctx.ipHash}", limits_domain.get("resetIp"), 3600
+    )
+    if not allowed:
+        raise rate_limited(retry, "操作太频繁了，稍后再试")
+    allowed, retry = limiter.allowance(_code_key(email), limits_domain.get("resetEmail"), 3600)
+    if not allowed:
+        raise rate_limited(retry, "这个邮箱要验证码太频繁了，1 小时后再试")
+
+    account = store.user_by_email(email)
+    if account is not None:
+        code = pwd.new_code()
+        store.save_email_code(
+            account.accountId,
+            email,
+            RESET_PURPOSE,
+            pwd.code_digest(account.accountId, code),
+            iso(now() + timedelta(minutes=RESET_TTL_MINUTES)),
+            ctx.ipHash,
+        )
+        background.add_task(_deliver_code, email, code)
+        _audit(
+            ctx,
+            action="user.password_reset_request",
+            actor=account.accountId,
+            target=email,
+            detail="已发送找回密码验证码",
+        )
+    return Envelope(data=PasswordResetSent(sent=True, expiresInMinutes=RESET_TTL_MINUTES))
+
+
+@router.post(
+    "/auth/password/reset",
+    response_model=Envelope[Session],
+    summary="找回密码：验证码换新密码（成功即登录）",
+)
+def reset_password(payload: ResetPasswordRequest, ctx: CtxDep) -> Envelope[Session]:
+    limiter.hit("auth", account_id=None, ip_hash=ctx.ipHash)
+    email = pwd.normalize_email(payload.email)
+    if pwd.check_email(email):
+        raise invalid("邮箱格式不对")
+    problem = pwd.check_strength(payload.password)
+    if problem:
+        raise invalid(problem)
+
+    generic = "验证码不对或已过期，请重新获取"
+    account = store.user_by_email(email)
+    if account is None:
+        raise invalid(generic)
+
+    state = store.email_code_state(account.accountId, RESET_PURPOSE)
+    if not state or state.get("usedAt"):
+        raise invalid(generic)
+    if str(state.get("expiresAt") or "") <= iso(now()):
+        raise invalid("验证码已过期，请重新获取")
+    if int(state.get("attempts") or 0) >= RESET_MAX_ATTEMPTS:
+        raise invalid("验证码错误次数太多，请重新获取")
+
+    matched = pwd.code_matches(payload.code, account.accountId, state.get("codeHash"))
+    store.note_email_code_attempt(account.accountId, RESET_PURPOSE, success=matched)
+    if not matched:
+        raise invalid(generic)
+    if account.status == "frozen":
+        raise forbidden("账号已被冻结，请联系活动运营")
+
+    store.set_password(account.accountId, pwd.hash_password(payload.password))
+    store.touch_user(account.accountId)
+    store.add_event(
+        account.accountId, "user.password_reset", payload={"method": "email_code"}, ctx=ctx
+    )
+    _audit(
+        ctx,
+        action="user.password_reset",
+        actor=account.accountId,
+        target=email,
+        detail="用邮箱验证码重置了密码",
+    )
     return Envelope(data=_session(store.account(account.accountId)))
 
 

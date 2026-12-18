@@ -78,6 +78,8 @@ class Store:
         # 运行期可改配置（活动时间窗等），键 → 字符串值
         self.settings: dict[str, str] = {}
         self.user_events: list[UserEventRecord] = []
+        # 邮箱验证码：(uid, purpose) -> 最新一条未用记录
+        self.email_codes: dict[tuple[str, str], dict] = {}
         # 余额流水与发奖台账
         self.ledger: list[LedgerRecord] = []
         self.award_grants: list[AwardGrantRecord] = []
@@ -195,6 +197,48 @@ class Store:
             "passwordHash": password_hash,
             "passwordUpdatedAt": iso(now()),
         }
+
+    def set_password(self, uid: str, password_hash: str) -> None:
+        """只改密码不动邮箱（找回密码用）。"""
+        data = self.credentials_by_uid.get(uid)
+        if data is None:
+            raise ValueError("NO_USER")
+        data["passwordHash"] = password_hash
+        data["passwordUpdatedAt"] = iso(now())
+
+    # —— 邮箱验证码（找回密码）——
+
+    def save_email_code(
+        self,
+        uid: str,
+        email: str,
+        purpose: str,
+        code_hash: str,
+        expires_at: str,
+        ip_hash: str | None = None,
+    ) -> None:
+        """写新码：同一 (uid, purpose) 旧记录整体作废，只留最新的这条。"""
+        self.email_codes[(uid, purpose)] = {
+            "email": (email or "").strip().lower(),
+            "codeHash": code_hash,
+            "attempts": 0,
+            "expiresAt": expires_at,
+            "ipHash": ip_hash,
+            "usedAt": None,
+            "createdAt": iso(now()),
+        }
+
+    def email_code_state(self, uid: str, purpose: str) -> dict | None:
+        data = self.email_codes.get((uid, purpose))
+        return dict(data) if data else None
+
+    def note_email_code_attempt(self, uid: str, purpose: str, *, success: bool) -> None:
+        data = self.email_codes.get((uid, purpose))
+        if data is None:
+            return
+        data["attempts"] = int(data.get("attempts") or 0) + 1
+        if success:
+            data["usedAt"] = iso(now())
 
     # —— 用户身份（我们自己的 uid ←→ 外部身份）——
 

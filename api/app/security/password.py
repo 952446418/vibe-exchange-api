@@ -12,6 +12,7 @@ import base64
 import hashlib
 import hmac
 import os
+import secrets
 
 _ALGO = "scrypt"
 _N, _R, _P = 16384, 8, 1
@@ -86,3 +87,24 @@ def check_email(email: str) -> str | None:
     if not local or "." not in domain or domain.startswith(".") or domain.endswith("."):
         return "邮箱格式不对"
     return None
+
+
+# —— 邮箱验证码（找回密码）——
+
+CODE_DIGITS = 6
+
+
+def new_code(digits: int = CODE_DIGITS) -> str:
+    """`secrets` 取随机数，不用 random（后者可预测，能被反推出下一串码）。"""
+    return f"{secrets.randbelow(10**digits):0{digits}d}"
+
+
+def code_digest(uid: str, code: str) -> str:
+    """验证码摘要。绑 uid 一起哈希：换了个账号，同一个码也算不对。"""
+    return hashlib.sha256(f"{uid}:{code.strip()}".encode("utf-8")).hexdigest()
+
+
+def code_matches(code: str, uid: str, stored: str | None) -> bool:
+    if not stored:
+        return False
+    return hmac.compare_digest(code_digest(uid, code), stored)

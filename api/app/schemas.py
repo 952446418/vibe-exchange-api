@@ -321,6 +321,46 @@ class CredentialsView(BaseModel):
     passwordUpdatedAt: str | None = None
 
 
+class ForgotPasswordRequest(BaseModel):
+    """找回密码第一步：给邮箱发验证码。"""
+
+    email: str
+
+
+class ResetPasswordRequest(BaseModel):
+    """找回密码第二步：邮箱 + 验证码 + 新密码。"""
+
+    email: str
+    code: str
+    password: str
+
+
+class PasswordResetSent(BaseModel):
+    """有没有发出去。**不区分邮箱是否注册过**，避免被拿来枚举账号。"""
+
+    sent: bool = True
+    expiresInMinutes: int = 15
+
+
+class MailStatus(BaseModel):
+    """后台「邮件」面板用：发信通道是否就绪。"""
+
+    enabled: bool = False
+    mocked: bool = False
+    sender: str = ""
+    reason: str = ""
+
+
+class MailTestRequest(BaseModel):
+    to: str
+
+
+class MailTestResult(BaseModel):
+    ok: bool = True
+    messageId: str | None = None
+    message: str = ""
+
+
 class SsoLoginRequest(BaseModel):
     """主站统一登录票据。开发期接受 `mock:<主站id>:<昵称>`。"""
 
