@@ -222,7 +222,7 @@ VIBE_CLOCK=2026-12-29T13:00:00+08:00 scripts/drill.sh   # 锁仓期：榜单隐�
 | 真实客户端 IP 能到后端 | 线上是两层 nginx：入口写 `X-Real-IP $remote_addr`，活动站那层如果再用自己的 `$remote_addr` 覆盖，所有请求会变成同一个 IP，按 IP 的开号 20/小时、登录 30/小时会退化成全站共用一个桶（第 21 个真人注册就被挡）。活动站 nginx 已改为透传上游值，只有直连 8099 才回落 |
 | 同邮箱登录限流 | 只按 IP 限流挡不住代理池慢慢试密码；登录再加一层「同一邮箱 15 分钟 10 次」，额度进后台 `loginEmail`（换 IP 也绕不过） |
 | 开盘前攻击演练 | `scripts/attack.sh`（`PORT=4555 PY=/tmp/vibe-venv/bin/python scripts/attack.sh`）：起一个投票期的临时实例（SQLite + 拨钟 + 放宽挂牌截止），跑 `scripts/attack.py` 的 12 类打法 33 个断言——疯狂开号、换 IP 爆破、自投、清零前只押一件、评语灌水、改投超 3 次、停牌注资、越权访问后台、幂等重放、分享刷单、恶意/超长输入、上传炸弹。2026-12-18 全绿 |
-| 上传体积与 base64 对齐 | 视频走 base64，膨胀 4/3：上限 15MB（前端文案同步），两处 nginx 22m、应用层中间件 21MB；原 10m/8MB 的配置会让 10MB 视频直接 413 |
+| 上传体积与 base64 对齐 | 口径按活动原型：图片 3MB、视频 25MB。视频走 base64 膨胀 4/3（≈33.4MB），故两处 nginx `client_max_body_size 36m`、应用层中间件 36MB；低于此值会让 10MB 视频直接 413 |
 | 边缘限速 | 入口 nginx 对 `/api/` 加 `limit_req`（30 r/s、burst 60，429 兜底），应用层限流之外再挡一层脚本 |
 | 媒体不接受 SVG/HTML | 上传按文件头嗅探，只放 PNG/JPG/WebP/GIF/MP4/WebM，落盘按嗅探结果定后缀；`/media` 带 `nosniff`，避免同源存储型 XSS |
 | 驳回原因内联输入 | 后台不再用浏览器 `prompt()`（会丢上下文、移动端体验差），改成内联输入 + 常用理由胶囊，原样展示给创作者 |
@@ -329,3 +329,16 @@ VIBE_CLOCK=2026-12-29T13:00:00+08:00 scripts/drill.sh   # 锁仓期：榜单隐�
 
 - 主站 `activityTicket` 相关代码保留但默认不走，将来要接只要把 `VIBE_SSO_SECRET` 填上、模式改回 `both`。
 
+## 运营口径备注（原型对齐 / 2026-12-18）
+
+- 投稿分类跟活动原型（`samlaying/linkgen-vibe-demo`）一致：游戏 / 工具 / 视频 / 音频 / 其他；选「其他」时前端另填自定义分类名。
+- 要临时加一类（比如「网页」）不用改代码：`.env` 里 `VIBE_CATEGORIES="游戏,工具,视频,音频,网页,其他"`，重启 api 生效。
+- 上传：图片 ≤ 3MB、视频 ≤ 25MB（MP4 / WebM）。
+
+## 服务器踩坑：入口 nginx 配置文件是单文件 bind mount
+
+`/srv/english-speaking-assessment/nginx-extra/vibe-ip.conf` 以**单文件**方式挂到 `esa-frontend-1:/etc/nginx/conf.d/zz-vibe-ip.conf`。对这种文件：
+
+- 不能用 `sed -i`（会换 inode，容器里仍读旧文件，表现为改了配置但 `client_max_body_size` 还是老值）。要写就用 `cat 新文件 > 目标文件` 原地覆盖。
+- 重建容器**必须带 `-f compose.yml`**：默认会加载 `compose.override.yml`（本地开发配置），把 frontend 的 `ports` 覆盖成只有 5173、并且 build 成 vite dev 目标，结果是 80/443 全部下线。
+  正确命令：`docker compose -f compose.yml up -d --no-deps --build --force-recreate frontend`。

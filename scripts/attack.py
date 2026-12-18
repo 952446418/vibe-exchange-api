@@ -402,7 +402,7 @@ def attack_rewards_and_inputs() -> None:
     print("\n【12】上传炸弹")
     bomb = base64.b64encode(b"\x00" * (6 * 1024 * 1024)).decode()
     status, payload = call("POST", "/uploads", token=evil, body={"data": bomb, "type": "image"})
-    check("超 5MB 图片被拒", status in (0, 400, 413), f"HTTP {status or '断开'} {code(payload) or payload.get('raw', '')[:40]}")
+    check("超 3MB 图片被拒", status in (0, 400, 413), f"HTTP {status or '断开'} {code(payload) or payload.get('raw', '')[:40]}")
 
 
 def main() -> int:

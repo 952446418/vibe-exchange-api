@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import os
 import uuid
 from datetime import datetime, timedelta
 
@@ -27,16 +28,21 @@ from app.models import (
 )
 from app.schemas import Holding, PublicWorkStatus, ReviewRow, Work, WorkAdmin
 
-categories: list[str] = [
-    "AI 工具",
-    "AI 游戏",
-    "Agent 工作台",
-    "视频",
-    "办公",
-    "Personal Agent",
-    "情感陪伴",
-    "其他",
-]
+# 分类口径跟活动原型（samlaying/linkgen-vibe-demo）对齐：游戏 / 工具 / 视频 / 音频。
+# 投「其他」时前端会让你再填一个自定义分类名。
+# 运营想临时加一类（比如「网页」）不用改代码：VIBE_CATEGORIES="游戏,工具,网页,视频,音频,其他"
+_DEFAULT_CATEGORIES: list[str] = ["游戏", "工具", "视频", "音频", "其他"]
+
+
+def _categories_from_env() -> list[str]:
+    raw = os.getenv("VIBE_CATEGORIES", "").strip()
+    if not raw:
+        return list(_DEFAULT_CATEGORIES)
+    items = [item.strip() for item in raw.split(",") if item.strip()]
+    return items or list(_DEFAULT_CATEGORIES)
+
+
+categories: list[str] = _categories_from_env()
 
 from app.store.seed import SEED_WORKS
 

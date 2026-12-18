@@ -218,7 +218,7 @@ def test_create_work_then_limit_at_three(client) -> None:
             json={
                 "title": f"我的第 {index} 件作品",
                 "description": "用一句话说清楚它解决什么问题。",
-                "category": "AI 工具",
+                "category": "工具",
                 "demoUrl": "https://example.com/demo",
                 "tokenPay": False,
             },

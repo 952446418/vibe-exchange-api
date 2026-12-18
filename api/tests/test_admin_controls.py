@@ -99,7 +99,7 @@ def test_pending_work_must_go_through_review(client) -> None:
         json={
             "title": "待审作品",
             "description": "先提交再停牌应该被拦，得先过审",
-            "category": "AI 工具",
+            "category": "工具",
             "coverUrl": "",
             "demoUrl": "https://example.com/",
             "tokenPay": False,

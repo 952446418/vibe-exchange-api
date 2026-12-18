@@ -81,7 +81,7 @@ def test_my_works_returns_status_and_reject_reason(client) -> None:
             "title": "我的第一件作品",
             "description": "做一个能自动整理会议纪要的小工具",
             "demoUrl": "https://example.com/demo",
-            "category": "AI 工具",
+            "category": "工具",
         },
     )
     assert created.status_code == 200, created.text

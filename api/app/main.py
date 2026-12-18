@@ -43,8 +43,8 @@ DEFAULT_ORIGINS = (
 )
 
 JSON_BODY_LIMIT = 1 * 1024 * 1024
-# 15MB 视频走 base64，编码后约 20MB，再留 1MB 给 JSON 外壳
-UPLOAD_BODY_LIMIT = 21 * 1024 * 1024
+# 25MB 视频走 base64，编码后约 33.4MB，再留 2MB 给 JSON 外壳
+UPLOAD_BODY_LIMIT = 36 * 1024 * 1024
 
 # 前端用 operations["getWork"]、Data<"getMarket"> 这类名字引用类型，
 # 所以 operationId 必须锁死成原契约那套，不能让 FastAPI 自动生成。

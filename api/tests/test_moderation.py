@@ -69,7 +69,7 @@ def test_work_title_is_length_limited(client) -> None:
         json={
             "title": "长" * 41,
             "description": "正常介绍",
-            "category": "AI 工具",
+            "category": "工具",
             "coverUrl": "",
             "demoUrl": "https://example.com/",
             "tokenPay": False,
