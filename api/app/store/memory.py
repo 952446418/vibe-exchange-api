@@ -708,6 +708,30 @@ class Store:
         self.share_claims.append(record)
         return record
 
+    def claim_share_atomic(self, account_id: str, *, limit: int) -> int | None:
+        """与 SQL 版同义：计数、记录、加钱、写流水一次做完，到上限返回 None。"""
+        record = self.accounts.get(account_id)
+        if record is None:
+            return None
+        today = beijing_day(now())
+        used = sum(
+            1 for c in self.share_claims if c.accountId == account_id and c.day == today
+        )
+        if used >= limit:
+            return None
+        self.share_claims.append(
+            ShareClaimRecord(accountId=account_id, day=today, notes=1, createdAt=iso(now()))
+        )
+        record.balance += event_config.note_value
+        self.add_ledger(
+            account_id,
+            "grant.share",
+            event_config.note_value,
+            record.balance,
+            memo=f"分享有效点击奖励（今日第 {used + 1} 张）",
+        )
+        return record.balance
+
     def share_claims_today(self, account_id: str) -> int:
         today = beijing_day(now())
         return sum(
@@ -866,15 +890,21 @@ class Store:
             record.status = "excluded"
             record.excludedReason = reason
             held = self.holding(record.accountId, record.workId)
-            self.set_holding(record.accountId, record.workId, max(0, held - record.amount))
-            balance = self.add_balance(record.accountId, record.amount)
+            # 与 SQL 版一致：只退还压在这件作品上的那部分，改投走的不重复退
+            refund = min(record.amount, max(0, held))
+            self.set_holding(record.accountId, record.workId, max(0, held - refund))
+            balance = self.add_balance(record.accountId, refund)
+            moved = record.amount - refund
             self.add_ledger(
                 record.accountId,
                 "refund.exclude",
-                record.amount,
+                refund,
                 balance,
                 work_id=record.workId,
-                memo=f"投票被人工剔除退回：{reason}",
+                memo=(
+                    f"投票被人工剔除退回：{reason}"
+                    + (f"（其中 {moved} 元已改投他处，不重复退）" if moved else "")
+                ),
             )
             return record, balance
         return record, self.accounts[record.accountId].balance

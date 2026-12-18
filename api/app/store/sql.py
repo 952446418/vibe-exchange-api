@@ -697,7 +697,16 @@ class SqlStore:
 
             duplicate = grant if (keep.initial_granted and drop.initial_granted) else 0
             before = keep.balance
-            keep.balance = max(0, keep.balance + drop.balance - duplicate)
+            combined_cash = keep.balance + drop.balance
+            keep.balance = max(0, combined_cash - duplicate)
+            # 两个账号都把初始额度投出去了（现金不够扣重复的那一份）时，这里扣不干净：
+            # 现金最低扣到 0，剩下的重复额度其实还躺在持仓里。不能悄悄放过，
+            # 打一个风控标记让人工在后台看到并按需剔除超额的那几笔票。
+            shortfall = duplicate - min(duplicate, combined_cash)
+            if shortfall > 0:
+                keep.risk_flags = sorted(
+                    set(keep.risk_flags or []) | {"MERGE_DUP_SHORTFALL"}
+                )
             if drop.balance and keep.balance != before:
                 s.add(
                     LedgerRow(
@@ -1638,24 +1647,32 @@ class SqlStore:
                 held = s.get(
                     HoldingRow, {"account_id": row.account_id, "work_id": row.work_id}
                 )
-                if held is not None:
-                    held.amount = max(0, held.amount - row.amount)
+                held_amount = int(held.amount) if held is not None else 0
+                # 只退「还压在这件作品上的」那部分。改投已经把这笔钱的一部分挪去别的作品了，
+                # 若仍按原投票金额全额退，等于同一笔钱退两遍：用户的余额+持仓会比投出去的多。
+                refund = min(int(row.amount), max(0, held_amount))
+                if held is not None and refund:
+                    held.amount = held_amount - refund
                     if held.amount == 0:
                         s.delete(held)
                 account = s.get(UserRow, row.account_id)
                 balance = account.balance if account else 0
-                if account is not None:
-                    account.balance += row.amount
+                if account is not None and refund:
+                    account.balance += refund
                     balance = account.balance
+                    moved = int(row.amount) - refund
                     s.add(
                         LedgerRow(
                             ledger_id=uuid.uuid4().hex,
                             uid=row.account_id,
                             kind="refund.exclude",
-                            delta=row.amount,
+                            delta=refund,
                             balance_after=balance,
                             work_id=row.work_id,
-                            memo=f"投票被人工剔除退回：{reason}",
+                            memo=(
+                                f"投票被人工剔除退回：{reason}"
+                                + (f"（其中 {moved} 元已改投他处，不重复退）" if moved else "")
+                            ),
                             created_at=_now(),
                         )
                     )
@@ -1748,6 +1765,52 @@ class SqlStore:
             )
 
     # —— 发钞记账 ——
+
+    def claim_share_atomic(self, account_id: str, *, limit: int) -> int | None:
+        """核销一张分享奖励：限流计数 + 记账 + 加钱在同一个事务里。
+
+        原来是「查今天领了几张 → 插 claim → 加余额 → 写流水」四个独立事务，
+        连点两次核销能同时通过上限判断，把每日 +3 张刷成 +4 张（真金白银）；
+        中途失败又会留下「claim 记了、钱没到」。这里锁账号行，把四步压成一个事务，
+        到上限直接返回 None，由调用方回 409。
+        """
+        stamp = _now()
+        day = beijing_day(now())
+        amount = event_config.note_value
+        with db_session() as s:
+            row = s.get(UserRow, account_id, with_for_update=True)
+            if row is None:
+                return None
+            used = int(
+                s.scalar(
+                    select(func.count())
+                    .select_from(ShareClaimRow)
+                    .where(
+                        ShareClaimRow.account_id == account_id,
+                        ShareClaimRow.day == day,
+                    )
+                )
+                or 0
+            )
+            if used >= limit:
+                return None
+            s.add(
+                ShareClaimRow(account_id=account_id, day=day, notes=1, created_at=stamp)
+            )
+            row.balance = int(row.balance) + amount
+            s.add(
+                LedgerRow(
+                    ledger_id=uuid.uuid4().hex,
+                    uid=account_id,
+                    kind="grant.share",
+                    delta=amount,
+                    balance_after=row.balance,
+                    work_id=None,
+                    memo=f"分享有效点击奖励（今日第 {used + 1} 张）",
+                    created_at=stamp,
+                )
+            )
+            return int(row.balance)
 
     def add_share_claim(self, *, account_id: str, notes: int = 1) -> ShareClaimRecord:
         stamp = _now()

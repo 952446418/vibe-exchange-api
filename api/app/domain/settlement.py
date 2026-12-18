@@ -12,6 +12,7 @@
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field
 
 from app.schemas import (
@@ -118,7 +119,8 @@ def compute_settlement(
             )
             investors[holding.accountId] = current
 
-    ordered_investors = sorted(investors.values(), key=lambda a: -a.share)
+    # 同额时按 accountId 兜底：否则两份并列的名单每次导出顺序可能不同，财务对不上号
+    ordered_investors = sorted(investors.values(), key=lambda a: (-a.share, a.accountId))
 
     return Settlement(
         ranked=ranked,
@@ -136,3 +138,32 @@ def round6(value: float) -> float:
 def split_amount(share: float, total_pool: float) -> float:
     """奖金总额确定后，用比例换金额（单位元），保留 2 位。"""
     return round(share * total_pool * 100) / 100
+
+
+def split_amounts(shares: list[float], total_pool: float) -> list[float]:
+    """一批比例换成金额，且**逐行加起来正好等于「比例合计 × 总池」**。
+
+    单条 `round(share * pool, 2)` 的问题是尾差：三个并列奖项按 1/3 分 1 万元，
+    每行 3333.33，三行合起来 9999.99，跟财务那边「应发 10000」差一分钱；
+    并列名次越多、总池越大，差得越多。
+    这里用「最大余数法」：先按分向下取整，再把剩余的分币按小数部分从大到小补齐，
+    这样每一行的金额仍是它应得的最近分钱，而总数与比例合计严格一致。
+    """
+    if not shares:
+        return []
+    total_cents = round(sum(shares) * total_pool * 100)
+    raw = [share * total_pool * 100 for share in shares]
+    base = [math.floor(value) for value in raw]
+    remainder = total_cents - sum(base)
+    if remainder > 0:
+        order = sorted(
+            range(len(raw)), key=lambda i: (-(raw[i] - base[i]), i)
+        )
+        for index in order[:remainder]:
+            base[index] += 1
+    elif remainder < 0:
+        # 浮点误差把总分数算多了（极少），从余数最小的行里扣回来
+        order = sorted(range(len(raw)), key=lambda i: (raw[i] - base[i], i))
+        for index in order[: -remainder]:
+            base[index] -= 1
+    return [cents / 100 for cents in base]

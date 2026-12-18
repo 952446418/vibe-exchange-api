@@ -22,6 +22,7 @@ FLAG_LABELS: dict[str, str] = {
     "COPIED_COMMENT": "评语与其他账号高度重复",
     "NEW_ACCOUNT_RUSH": "单账号 10 分钟内连投 3 件以上",
     "ACCOUNT_FARM": "同设备或同 IP 注册的账号明显偏多",
+    "MERGE_DUP_SHORTFALL": "账号合并时重复初始额度未扣净（现金不足，需人工复核持仓）",
 }
 
 FRESH_ACCOUNT_SECONDS = 15 * 60

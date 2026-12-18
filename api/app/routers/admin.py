@@ -29,7 +29,7 @@ from app.domain.clock import iso, now
 from app.domain import linkcheck
 from app.domain import rulecopy
 from app.domain import window as window_domain
-from app.domain.settlement import split_amount
+from app.domain.settlement import split_amounts
 from app.domain.snapshot import take_snapshot as take_snapshot_now
 from app.errors import conflict, forbidden, invalid, not_found
 from app.models import AuditRecord, AwardGrantRecord
@@ -704,8 +704,14 @@ def export_settlement(
     works = store.work_map()
     accounts = store.account_map()
 
-    def _amount(share: float) -> str:
-        return "" if totalPool is None else f"{split_amount(share, totalPool):.2f}"
+    # 金额一次算完再写行：逐行 round 会有分位尾差（三行 1/3 分 1 万 = 9999.99），
+    # 用最大余数法保证「各行金额之和 = 比例合计 × 总池」，财务拿合计就能对上。
+    investors = sorted(settlement.investors, key=lambda row: (-row.share, row.accountId))
+    shares = [award.share for award in settlement.creators] + [award.share for award in investors]
+    amounts = split_amounts(shares, totalPool) if totalPool is not None else []
+
+    def _amount(index: int) -> str:
+        return "" if totalPool is None else f"{amounts[index]:.2f}"
 
     buffer = io.StringIO()
     writer = csv.writer(buffer)
@@ -721,7 +727,7 @@ def export_settlement(
             "金额(元)",
         ]
     )
-    for award in settlement.creators:
+    for index, award in enumerate(settlement.creators):
         work = works.get(award.workId)
         creator = accounts.get(work.authorId) if work else None
         _row(writer,
@@ -733,12 +739,11 @@ def export_settlement(
                 creator.nickname if creator else (work.author if work else ""),
                 work.authorId if work else "",
                 f"{award.share:.0%}",
-                _amount(award.share),
+                _amount(index),
             ]
         )
-    for rank, award in enumerate(
-        sorted(settlement.investors, key=lambda row: -row.share), start=1
-    ):
+    for index, award in enumerate(investors, start=len(settlement.creators)):
+        rank = index - len(settlement.creators) + 1
         account = accounts.get(award.accountId)
         hits = "; ".join(
             f"{works[hit.workId].number if hit.workId in works else hit.workId}"
@@ -754,13 +759,13 @@ def export_settlement(
                 account.nickname if account else "",
                 award.accountId,
                 f"{award.share:.0%}",
-                _amount(award.share),
+                _amount(index),
             ]
         )
-    # 汇总行方便财务核对总和是不是 100%。
-    # 金额按「实际写出去的行」累加，而不是直接抄总池：一个奖项都没发出去时，合计必须是 0.00，
-    # 否则财务会以为要打出去一整池钱。
-    awarded = settlement.creatorTotal + settlement.investorTotal
+    # 汇总行方便财务核对：合计是「实际写出去的金额之和」，不是总池。
+    # 奖项没发满（作品不足 5 件、某名次无人持仓）时再单列一行「未分配」，
+    # 让「应发 + 未发 = 总池」在表里能直接对上，而不是差一截没人知道去哪了。
+    awarded = sum(shares)
     _row(writer,
         [
             "合计",
@@ -770,9 +775,22 @@ def export_settlement(
             "",
             "",
             f"{awarded:.0%}",
-            "" if totalPool is None else f"{split_amount(awarded, totalPool):.2f}",
+            "" if totalPool is None else f"{sum(amounts):.2f}",
         ]
     )
+    if totalPool is not None and round(totalPool - sum(amounts), 2) > 0:
+        _row(writer,
+            [
+                "未分配",
+                "",
+                "",
+                "",
+                "作品不足 5 件或该名次无人持仓，这部分不发",
+                "",
+                f"{1 - awarded:.0%}",
+                f"{round(totalPool - sum(amounts), 2):.2f}",
+            ]
+        )
 
     _audit(
         ctx,

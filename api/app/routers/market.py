@@ -131,7 +131,8 @@ def get_rankings(board: BoardName = "main") -> Envelope[Rankings]:
             for account in store.list_accounts()
         ]
         investors = [row for row in investors if (row.score or 0) > 0]
-        investors.sort(key=lambda row: -(row.score or 0))
+        # 同分按 accountId 兜底，保证每次刷新名次一致（否则并列的人每次顺序都可能变）
+        investors.sort(key=lambda row: (-(row.score or 0), row.accountId or ""))
         investors = [
             row.model_copy(update={"rank": index + 1})
             for index, row in enumerate(investors[:20])

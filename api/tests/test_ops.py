@@ -146,8 +146,9 @@ def test_export_settlement_with_total_pool(client) -> None:
     creators = [row for row in rows[1:] if row[0] == "创作者"]
     assert creators[0][7] == "25000.00"  # 25% × 10 万
     # 合计按「真发出去的份额」累加，不是抄总池
-    awarded = float(rows[-1][6].rstrip("%"))
-    assert rows[-1][7] == f"{awarded / 100 * 100000:.2f}"
+    totals = [row for row in rows if row[0] == "合计"][0]
+    awarded = float(totals[6].rstrip("%"))
+    assert totals[7] == f"{awarded / 100 * 100000:.2f}"
 
 
 def test_export_settlement_without_any_award_is_zero(client) -> None:
@@ -157,8 +158,11 @@ def test_export_settlement_without_any_award_is_zero(client) -> None:
         f"{API}/admin/settlement/export", headers=ADMIN, params={"totalPool": 100000}
     )
     rows = list(csv.reader(io.StringIO(response.content.decode("utf-8-sig"))))
-    assert rows[-1][0] == "合计"
-    assert rows[-1][7] == "0.00"
+    totals = [row for row in rows if row[0] == "合计"]
+    assert totals[0][7] == "0.00"
+    # 一分钱都没发出去时，总池要能一眼看出「全部未分配」，而不是凭空消失
+    unassigned = [row for row in rows if row[0] == "未分配"]
+    assert unassigned[0][7] == "100000.00"
 
 
 def test_export_settlement_requires_admin(client) -> None:

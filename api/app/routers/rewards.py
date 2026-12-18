@@ -89,16 +89,12 @@ def claim_share(
     if intent is None:
         raise invalid("分享凭证无效、已使用或已过期", "SHARE_INTENT_INVALID")
 
-    store.add_share_claim(account_id=account.accountId, notes=1)
+    balance = store.claim_share_atomic(account.accountId, limit=params.share_daily_limit())
+    if balance is None:
+        raise conflict(
+            f"今天分享奖励已领满 {params.share_daily_limit()} 张", "SHARE_LIMIT"
+        )
     store.add_event(account.accountId, "share.claim", payload={"intentId": intent.intentId}, ctx=ctx)
-    balance = store.add_balance(account.accountId, event_config.note_value)
-    store.add_ledger(
-        account.accountId,
-        "grant.share",
-        event_config.note_value,
-        balance,
-        memo=f"分享有效点击奖励（今日第 {used + 1} 张）",
-    )
     store.add_audit(
         AuditRecord(
             auditId=str(uuid.uuid4()),
@@ -116,7 +112,7 @@ def claim_share(
     return Envelope(
         data=ShareClaimResult(
             granted=1,
-            todayGranted=used + 1,
+            todayGranted=store.share_claims_today(account.accountId),
             dailyLimit=params.share_daily_limit(),
             balance=balance,
         )
@@ -142,7 +138,7 @@ def get_awards() -> Envelope[Awards]:
                     if work
                     else None
                 ),
-                detail=f"占创作者奖金池 {row.share:.0%} · 作品编号 {work.number if work else '-'}",
+                detail=f"占总奖金池 {row.share:.0%} · 作品编号 {work.number if work else '-'}",
             )
         )
 
@@ -153,7 +149,7 @@ def get_awards() -> Envelope[Awards]:
                 prize="慧眼投资人",
                 nickname=account.nickname if account else row.accountId,
                 work=None,
-                detail=f"占投资人奖金池 {row.share:.0%} · 命中 {len(row.hits)} 件作品",
+                detail=f"占总奖金池 {row.share:.0%} · 命中 {len(row.hits)} 件作品",
             )
         )
 
