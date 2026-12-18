@@ -219,6 +219,13 @@ VIBE_CLOCK=2026-12-29T13:00:00+08:00 scripts/drill.sh   # 锁仓期：榜单隐�
 | 备份可信 | 脚本数 `CREATE TABLE`（现 17 张，门槛 10）而不是看体积——空库压缩后才 5KB，按体积判会把好备份删掉 |
 | 运营账号隔离 | `admin` 不进参与人数、不进未投余额、不进用户列表，否则一份快照的数字就整体偏一格 |
 | 前端在 http 裸 IP 可用 | `crypto.randomUUID()` 只在 https/localhost 存在，早先投票直接报 `is not a function`；已改走 `web/src/api/ids.ts` 的 `getRandomValues` 兜底 |
+| 真实客户端 IP 能到后端 | 线上是两层 nginx：入口写 `X-Real-IP $remote_addr`，活动站那层如果再用自己的 `$remote_addr` 覆盖，所有请求会变成同一个 IP，按 IP 的开号 20/小时、登录 30/小时会退化成全站共用一个桶（第 21 个真人注册就被挡）。活动站 nginx 已改为透传上游值，只有直连 8099 才回落 |
+| 同邮箱登录限流 | 只按 IP 限流挡不住代理池慢慢试密码；登录再加一层「同一邮箱 15 分钟 10 次」，额度进后台 `loginEmail`（换 IP 也绕不过） |
+| 开盘前攻击演练 | `scripts/attack.sh`（`PORT=4555 PY=/tmp/vibe-venv/bin/python scripts/attack.sh`）：起一个投票期的临时实例（SQLite + 拨钟 + 放宽挂牌截止），跑 `scripts/attack.py` 的 12 类打法 33 个断言——疯狂开号、换 IP 爆破、自投、清零前只押一件、评语灌水、改投超 3 次、停牌注资、越权访问后台、幂等重放、分享刷单、恶意/超长输入、上传炸弹。2026-12-18 全绿 |
+| 上传体积与 base64 对齐 | 视频走 base64，膨胀 4/3：上限 15MB（前端文案同步），两处 nginx 22m、应用层中间件 21MB；原 10m/8MB 的配置会让 10MB 视频直接 413 |
+| 边缘限速 | 入口 nginx 对 `/api/` 加 `limit_req`（30 r/s、burst 60，429 兜底），应用层限流之外再挡一层脚本 |
+| 媒体不接受 SVG/HTML | 上传按文件头嗅探，只放 PNG/JPG/WebP/GIF/MP4/WebM，落盘按嗅探结果定后缀；`/media` 带 `nosniff`，避免同源存储型 XSS |
+| 驳回原因内联输入 | 后台不再用浏览器 `prompt()`（会丢上下文、移动端体验差），改成内联输入 + 常用理由胶囊，原样展示给创作者 |
 | 请求头不被中间层吃掉 | `openapi-fetch` 把 `content-type` 写在 Request 自身 headers 上，自定义 fetch 若只合并 `init.headers` 会丢 header（后端收到裸 bytes 就 400）；已按 Request 克隆合并 |
 
 ## 端口与路径
