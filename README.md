@@ -228,6 +228,11 @@ VIBE_CLOCK=2026-12-29T13:00:00+08:00 scripts/drill.sh   # 锁仓期：榜单隐�
 | 驳回原因内联输入 | 后台不再用浏览器 `prompt()`（会丢上下文、移动端体验差），改成内联输入 + 常用理由胶囊，原样展示给创作者 |
 | 请求头不被中间层吃掉 | `openapi-fetch` 把 `content-type` 写在 Request 自身 headers 上，自定义 fetch 若只合并 `init.headers` 会丢 header（后端收到裸 bytes 就 400）；已按 Request 克隆合并 |
 
+## 原型仓（linkgen-site）只读同步
+
+`Debra2559/linkgen-site` 是原型仓，只用来对「他们的接口口径与数据形态」，不合并代码（两套运行时）。
+`bash scripts/prototype-sync.sh` 看有没有新东西，`--ack` 记基线；口径差异写进 `docs/原型仓同步-<日期>.md`。
+
 ## 端口与路径
 
 | 项 | 值 |
