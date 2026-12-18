@@ -108,10 +108,14 @@ class SqlStore:
 
     @staticmethod
     def _migrate_columns(engine: Any) -> None:
-        statements = [
-            "ALTER TABLE event_users ADD COLUMN IF NOT EXISTS email VARCHAR(190)",
-            "ALTER TABLE event_users ADD COLUMN IF NOT EXISTS password_hash VARCHAR(255)",
-            "ALTER TABLE event_users ADD COLUMN IF NOT EXISTS password_updated_at VARCHAR(40)",
+        """幂等补列。
+
+        **别全用 `ADD COLUMN IF NOT EXISTS`**：PostgreSQL 认，SQLite 不认（语法直接报错）。
+        本地演练 / 开发库跑的就是 SQLite，所以这里按方言分两条路：
+        - PG：一条 DDL 搞定，`IF NOT EXISTS` 幂等
+        - SQLite：先 `PRAGMA table_info` 看列在不在，再按需 ADD
+        """
+        indexes = [
             # 邮箱唯一（不区分大小写）：只对非空生效，游客账号可以都没有邮箱
             "CREATE UNIQUE INDEX IF NOT EXISTS ux_users_email ON event_users (LOWER(email))"
             " WHERE email IS NOT NULL",
@@ -119,8 +123,24 @@ class SqlStore:
             "CREATE UNIQUE INDEX IF NOT EXISTS ux_admin_users_email"
             " ON admin_users (LOWER(email))",
         ]
+        wanted = {
+            "email": "VARCHAR(190)",
+            "password_hash": "VARCHAR(255)",
+            "password_updated_at": "VARCHAR(40)",
+        }
+        dialect = engine.dialect.name
         with engine.begin() as conn:
-            for sql in statements:
+            if dialect == "postgresql":
+                for column, ddl in wanted.items():
+                    conn.execute(
+                        text(f"ALTER TABLE event_users ADD COLUMN IF NOT EXISTS {column} {ddl}")
+                    )
+            else:
+                existing = {row[1] for row in conn.execute(text("PRAGMA table_info(event_users)"))}
+                for column, ddl in wanted.items():
+                    if column not in existing:
+                        conn.execute(text(f"ALTER TABLE event_users ADD COLUMN {column} {ddl}"))
+            for sql in indexes:
                 conn.execute(text(sql))
 
     def bootstrap(self) -> None:

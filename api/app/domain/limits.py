@@ -43,6 +43,8 @@ FIELDS: dict[str, tuple[int, int, int]] = {
     "signupGuestNet": (60, 1, 100000),
     "signupGuestDevice": (3, 1, 1000),
     "signupAlertPerHour": (500, 1, 1000000),
+    # 同一邮箱的登录尝试上限（15 分钟窗口）：防「换 IP 慢慢试密码」
+    "loginEmail": (10, 3, 1000),
 }
 
 ENV_NAMES: dict[str, str] = {

@@ -474,3 +474,49 @@
     white-space: nowrap;
   }
 }
+
+/* 驳回原因内联输入：别再弹浏览器 prompt，后台一屏内能看清上下文 */
+.reject {
+  flex-basis: 100%;
+  margin-top: 10px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--paper, #fff);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.rejectChips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.rejectChips button {
+  border: 1px solid var(--line);
+  background: transparent;
+  border-radius: 999px;
+  padding: 4px 10px;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.rejectChips button[data-on="1"] {
+  border-color: var(--accent, #2f6bff);
+  color: var(--accent, #2f6bff);
+}
+
+.reject input {
+  width: 100%;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 8px 10px;
+  font: inherit;
+}
+
+.rejectActs {
+  display: flex;
+  gap: 8px;
+}

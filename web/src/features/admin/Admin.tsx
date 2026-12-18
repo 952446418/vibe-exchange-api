@@ -345,19 +345,31 @@ type WorkAdmin = {
   haltedReason?: string | null;
 };
 
+const REJECT_PRESETS = [
+  "演示地址打不开或需要登录",
+  "作品信息与活动主题不符",
+  "疑似非本人原创",
+  "内容含违规或引流信息",
+];
+
 function Review() {
   const queue = useLoad<{ works: WorkAdmin[]; reviews: ReviewItem[] }>("/admin/reviews");
   const [note, setNote] = useState("");
   const [checking, setChecking] = useState("");
+  const [rejecting, setRejecting] = useState<{ workId: string; reason: string } | null>(null);
 
-  async function decide(workId: string, approve: boolean) {
-    const reason = approve ? null : prompt("驳回原因（会显示给创作者）") ?? "内容不合规";
+  async function decide(workId: string, approve: boolean, reason: string | null = null) {
+    if (!approve && !reason) {
+      setRejecting({ workId, reason: "" });
+      return;
+    }
     try {
       await call(`/admin/works/${workId}/review`, {
         method: "POST",
         body: JSON.stringify({ approve, reason }),
       });
       setNote(approve ? "已通过并挂牌" : "已驳回");
+      setRejecting(null);
       queue.reload();
     } catch (e) {
       setNote(e instanceof Error ? e.message : "操作失败");
@@ -423,6 +435,43 @@ function Review() {
               <button className="btn alt" onClick={() => void decide(work.workId, false)}>
                 驳回
               </button>
+              {rejecting?.workId === work.workId && (
+                <div className={styles.reject}>
+                  <div className={styles.rejectChips}>
+                    {REJECT_PRESETS.map((preset) => (
+                      <button
+                        key={preset}
+                        type="button"
+                        data-on={rejecting.reason === preset ? "1" : undefined}
+                        onClick={() => setRejecting({ workId: work.workId, reason: preset })}
+                      >
+                        {preset}
+                      </button>
+                    ))}
+                  </div>
+                  <input
+                    autoFocus
+                    value={rejecting.reason}
+                    maxLength={120}
+                    placeholder="驳回原因，会原样显示给创作者（必填）"
+                    onChange={(event) =>
+                      setRejecting({ workId: work.workId, reason: event.target.value })
+                    }
+                  />
+                  <div className={styles.rejectActs}>
+                    <button
+                      className="btn alt"
+                      disabled={!rejecting.reason.trim()}
+                      onClick={() => void decide(work.workId, false, rejecting.reason.trim())}
+                    >
+                      确认驳回
+                    </button>
+                    <button type="button" onClick={() => setRejecting(null)}>
+                      取消
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
           </li>
         ))}

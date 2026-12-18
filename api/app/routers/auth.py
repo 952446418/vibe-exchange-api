@@ -13,6 +13,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import os
 import uuid
 from datetime import datetime, timezone
@@ -30,7 +31,8 @@ from app.deps import (
     bearer_scheme,
     require_event,
 )
-from app.errors import forbidden, invalid, need_login
+from app.domain import limits as limits_domain
+from app.errors import forbidden, invalid, need_login, rate_limited
 from app.models import AccountRecord, AuditRecord
 from app.schemas import (
     BindRequest,
@@ -355,6 +357,13 @@ def login(payload: LoginRequest, ctx: CtxDep) -> Envelope[Session]:
     email = pwd.normalize_email(payload.email)
     if pwd.check_email(email):
         raise invalid("邮箱或密码不对")
+
+    # 换 IP 也绕不过「同一个邮箱」这层：15 分钟内只放 10 次尝试。
+    # 没有这一层，用代理池对某个邮箱慢慢试密码是拦不住的。
+    email_key = f"auth:email:{hashlib.sha256(email.encode()).hexdigest()[:16]}"
+    ok, retry = limiter.allowance(email_key, limits_domain.get("loginEmail"), 900)
+    if not ok:
+        raise rate_limited(retry, "这个邮箱登录尝试太频繁了，15 分钟后再试")
 
     account = store.user_by_email(email)
     if account is None:
