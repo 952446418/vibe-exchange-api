@@ -29,4 +29,4 @@ if [ "$size" -lt 1024 ] || [ "$tables" -lt "$MIN_TABLES" ]; then
 fi
 
 echo "$(date '+%F %T') 备份完成 $target ${size}B / ${tables} 张表"
-find "$BACKUP_DIR" -name 'vibe-*.sql.gz' -mtime +"$KEEP_DAYS" -print -delete
+find "$BACKUP_DIR" -name 'vibe-2*.sql.gz' -mtime +"$KEEP_DAYS" -print -delete

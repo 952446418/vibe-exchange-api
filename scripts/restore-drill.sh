@@ -12,11 +12,14 @@
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
-DUMP="${DUMP:-$(ls -t /srv/backups/vibe-*.sql.gz | head -1)}"
+DUMP="${DUMP:-$(ls -t /srv/backups/vibe-2*.sql.gz | head -1)}"
 TMP_DB="${TMP_DB:-vibe_restore_check}"
 # 必须显式 -f compose.yml：误加载 compose.override.yml 会把 80/443 卸掉
 DC="docker compose -f compose.yml"
-TABLES="event_users event_works event_investments event_wallet_ledger event_award_grants event_admin_audit event_user_events"
+# 只增不删的表：备份是过去的快照，恢复数可以更少（这几天的新增），但不能更多。
+MONOTONIC="event_works event_investments event_wallet_ledger event_award_grants event_admin_audit event_user_events"
+# 账号表会被运营清理，恢复数可能比线上多（备份里还有后来删掉的账号），只提示不判失败。
+TABLES="$MONOTONIC event_users"
 
 echo "== 备份文件 =="
 echo "$DUMP ($(stat -c%s "$DUMP") bytes, $(zcat "$DUMP" | grep -c '^CREATE TABLE') 张建表语句)"
@@ -37,10 +40,14 @@ fail=0
 for t in $TABLES; do
   prod=$($DC exec -T db psql -U vibe -d vibe -t -A -c "select count(*) from $t")
   restored=$($DC exec -T db psql -U vibe -d "$TMP_DB" -t -A -c "select count(*) from $t")
-  # 备份是过去的快照，恢复库只会「不多于」线上；少了说明这几天有正常新增，属正常
+  # 备份是过去的快照：恢复数少于线上说明这几天有新增，正常。
   if [ "$restored" -gt "$prod" ] 2>/dev/null; then
-    echo "❌ $t 恢复=$restored 竟然多于线上=$prod" >&2
-    fail=1
+    if [ "$t" = "event_users" ]; then
+      echo "⚠️  $t 线上=$prod 恢复=$restored（备份里含后来被清理的账号，属正常）"
+    else
+      echo "❌ $t 恢复=$restored 竟然多于线上=$prod（只增表不该出现）" >&2
+      fail=1
+    fi
   else
     echo "✅ $t 线上=$prod 恢复=$restored"
   fi

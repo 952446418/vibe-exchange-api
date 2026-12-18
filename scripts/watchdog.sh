@@ -40,7 +40,7 @@ if ! curl -sf --max-time 8 "$API" | grep -q '"data"'; then
 fi
 
 # 3. 备份新鲜度
-latest=$(ls -t "$BACKUP_DIR"/vibe-*.sql.gz 2>/dev/null | head -1)
+latest=$(ls -t "$BACKUP_DIR"/vibe-2*.sql.gz 2>/dev/null | head -1)
 if [ -z "$latest" ]; then
   problems+=("没有备份文件")
 else
