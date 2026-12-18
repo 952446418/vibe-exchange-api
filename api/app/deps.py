@@ -78,8 +78,9 @@ def _resolve(token: str, ctx) -> tuple[AccountRecord, bool]:
             raise ApiError("NEED_LOGIN", "密码已修改，请重新登录", 401)
     is_admin = bool(payload.get("adm"))
     if is_admin:
+        # 与 `current_admin` 同一口径：密钥为空只关兜底登录，不废账号令牌
         expected = tokens.admin_kid()
-        if not expected or payload.get("adm_kid") != expected:
+        if expected and payload.get("adm_kid") != expected:
             raise forbidden("后台令牌已失效（后台升级或运营密钥已轮换），请重新登录")
         # 账号令牌：每次请求回查这一行。停用/删除账号即刻失效，
         # 不用等 12 小时令牌过期，也不依赖黑名单。
@@ -159,7 +160,10 @@ def current_admin(
     if not payload.get("adm"):
         raise forbidden("需要运营后台权限")
     expected = tokens.admin_kid()
-    if not expected or payload.get("adm_kid") != expected:
+    # 密钥为空时只代表「关掉了运营密钥兜底登录」，不该顺带把账号令牌一起废掉：
+    # 早先是 `not expected or ...`，于是把 .env 里的密钥删掉重启，超管账号也会
+    # 立刻全部 403，后台彻底进不去。现在只在密钥存在时做指纹比对。
+    if expected and payload.get("adm_kid") != expected:
         raise forbidden("后台令牌已失效（后台升级或运营密钥已轮换），请重新登录")
     role = str(payload.get("adm_role") or "owner")
     if role not in {"owner", "ops"}:

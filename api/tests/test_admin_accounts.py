@@ -227,3 +227,26 @@ def test_account_actions_are_audited(client) -> None:
 
 def test_activity_user_token_cannot_reach_admin(client) -> None:
     assert client.get(f"{API}/admin/me", headers=auth("u-normal")).status_code == 403
+
+
+def test_clearing_secret_only_closes_fallback_login(client, monkeypatch) -> None:
+    """抹掉运营密钥 = 只关掉兜底入口，不能把超管账号一起锁在门外。
+
+    早先 kid 校验写成「密钥为空 → 一律失效」，运维照提议删掉密钥重启后，
+    连账号登录签出的令牌也全 403，后台彻底进不去。
+    """
+    owner = _secret_token(client)
+    created = _create(client, owner, {"email": "boss@vibe.test", "name": "老板", "password": "BossPass1234", "role": "owner"})
+
+    monkeypatch.setenv("VIBE_ADMIN_SECRET", "")
+    # 兜底入口关闭
+    assert client.post(f"{API}/admin/session", json={"secret": "anything"}).status_code == 403
+    # 账号登录照常，且令牌能改数据
+    login = client.post(f"{API}/admin/login", json={"email": "boss@vibe.test", "password": "BossPass1234"})
+    assert login.status_code == 200, login.text
+    header = {"Authorization": f"Bearer {login.json()['data']['token']}"}
+    me = client.get(f"{API}/admin/me", headers=header)
+    assert me.status_code == 200, me.text
+    assert me.json()["data"]["role"] == "owner"
+    assert client.get(f"{API}/admin/users", headers=header).status_code == 200
+    assert created["email"] == "boss@vibe.test"
