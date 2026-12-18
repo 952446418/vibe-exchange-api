@@ -34,7 +34,7 @@ MEDIA_DIR = Path(os.getenv("MEDIA_DIR") or (Path(__file__).resolve().parents[2] 
 MEDIA_BASE_URL = os.getenv("MEDIA_BASE_URL", "").rstrip("/")
 
 MAX_IMAGE_BYTES = 5 * 1024 * 1024
-MAX_VIDEO_BYTES = 25 * 1024 * 1024
+MAX_VIDEO_BYTES = 15 * 1024 * 1024
 
 _IMAGE_SIGNATURES: tuple[tuple[bytes, str], ...] = (
     (b"\x89PNG\r\n\x1a\n", ".png"),
@@ -78,7 +78,7 @@ def upload_asset(payload: UploadRequest, ctx: CtxDep) -> Envelope[UploadResult]:
         raise ApiError(
             "UPLOAD_TOO_LARGE",
             f"{'图片' if kind == 'image' else '视频'}超出大小上限"
-            f"（{'5MB' if kind == 'image' else '25MB'}）",
+            f"（{'5MB' if kind == 'image' else '15MB'}）",
             413,
         )
 

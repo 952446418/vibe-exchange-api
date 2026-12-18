@@ -151,8 +151,8 @@ export function SubmitPanel() {
     setVideoError("");
     if (!/video\/(mp4|webm)/.test(file.type))
       return setVideoError("仅支持 MP4 / WebM 视频");
-    if (file.size > 25 * 1024 * 1024)
-      return setVideoError("视频请控制在 25MB 以内");
+    if (file.size > 15 * 1024 * 1024)
+      return setVideoError("视频请控制在 15MB 以内，更大的建议放外链");
     setVideoBusy(true);
     try {
       const data = await readAsBase64(file);
@@ -385,7 +385,7 @@ export function SubmitPanel() {
               disabled={videoBusy}
               onClick={() => videoInput.current?.click()}
             >
-              {videoBusy ? "上传中…" : "可选：上传视频（MP4 / WebM，25MB 内）"}
+              {videoBusy ? "上传中…" : "可选：上传视频（MP4 / WebM，15MB 内）"}
             </button>
           )}
           {videoError && <p role="alert">{videoError}</p>}
