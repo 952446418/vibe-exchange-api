@@ -740,6 +740,36 @@ class Store:
         record.balance -= amount
         return record.balance
 
+    def invest_atomic(
+        self,
+        *,
+        account_id: str,
+        work_id: str,
+        amount: int,
+        comment: str,
+        flags: list[str] | None = None,
+        ip_hash: str | None = None,
+        device_id: str | None = None,
+        idempotency_key: str | None = None,
+        memo: str | None = None,
+    ) -> tuple[int, "InvestmentRecord"] | None:
+        """一步注资（内存版）：单线程字典没有事务，按同样顺序串起来即可等价。"""
+        balance = self.try_spend(account_id, amount)
+        if balance is None:
+            return None
+        self.add_ledger(account_id, "vote", -amount, balance, work_id=work_id, memo=memo)
+        record = self.add_investment(
+            account_id=account_id,
+            work_id=work_id,
+            amount=amount,
+            comment=comment,
+            idempotency_key=idempotency_key,
+            ip_hash=ip_hash,
+            device_id=device_id,
+            flags=flags,
+        )
+        return balance, record
+
     def add_flags(self, uid: str, flags: list[str]) -> list[str]:
         record = self.accounts[uid]
         record.riskFlags = sorted(set(record.riskFlags) | set(flags))

@@ -9357,6 +9357,265 @@
         }
       }
     },
+    "/api/v1/events/{eventId}/admin/identity": {
+      "get": {
+        "tags": [
+          "后台"
+        ],
+        "summary": "登录身份模式",
+        "operationId": "get_read_identity",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "eventId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": "活动 id，vibe-2026",
+              "title": "Eventid"
+            },
+            "description": "活动 id，vibe-2026"
+          },
+          {
+            "name": "X-Device-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Device-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope_IdentityOut_"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "参数或业务规则不通过",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未登录或登录态失效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "无权限",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "资源不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "状态冲突（重复投票、锁仓、已收盘等）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "参数结构不合法（已统一包装，不使用默认 422）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "操作过于频繁，按 Retry-After 退避",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "后台"
+        ],
+        "summary": "切登录身份模式",
+        "description": "只有超管能改：切错模式等于把一半人挡在门外。\n\n`sso` 时活动内注册会关掉、只认主站票据；`local` 时反过来；\n`both` 两条路都开。已签发的令牌不受影响，不用让在线用户重新登录。",
+        "operationId": "patch_patch_identity",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "eventId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": "活动 id，vibe-2026",
+              "title": "Eventid"
+            },
+            "description": "活动 id，vibe-2026"
+          },
+          {
+            "name": "X-Device-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Device-Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IdentityPatch"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope_IdentityOut_"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "参数或业务规则不通过",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未登录或登录态失效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "无权限",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "资源不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "状态冲突（重复投票、锁仓、已收盘等）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "参数结构不合法（已统一包装，不使用默认 422）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "操作过于频繁，按 Retry-After 退避",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/events/{eventId}/admin/comments/export": {
       "get": {
         "tags": [
@@ -12159,6 +12418,22 @@
         ],
         "title": "Envelope[Health]"
       },
+      "Envelope_IdentityOut_": {
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/IdentityOut"
+          },
+          "requestId": {
+            "type": "string",
+            "title": "Requestid"
+          }
+        },
+        "type": "object",
+        "required": [
+          "data"
+        ],
+        "title": "Envelope[IdentityOut]"
+      },
       "Envelope_InvestResult_": {
         "properties": {
           "data": {
@@ -13174,6 +13449,80 @@
           "amount"
         ],
         "title": "Holding"
+      },
+      "IdentityOut": {
+        "properties": {
+          "mode": {
+            "type": "string",
+            "enum": [
+              "sso",
+              "local",
+              "both"
+            ],
+            "title": "Mode",
+            "description": "sso=只认主站 / local=只认活动内注册 / both=都行"
+          },
+          "envDefault": {
+            "type": "string",
+            "enum": [
+              "sso",
+              "local",
+              "both"
+            ],
+            "title": "Envdefault",
+            "description": "环境变量里的兜底值"
+          },
+          "overridden": {
+            "type": "boolean",
+            "title": "Overridden",
+            "description": "是否有后台覆盖"
+          },
+          "options": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Options",
+            "description": "可选值，给后台下拉框用"
+          }
+        },
+        "type": "object",
+        "required": [
+          "mode",
+          "envDefault",
+          "overridden",
+          "options"
+        ],
+        "title": "IdentityOut",
+        "description": "登录身份模式：后台可改，改完 10 秒内生效，不用重启。"
+      },
+      "IdentityPatch": {
+        "properties": {
+          "mode": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "sso",
+                  "local",
+                  "both"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mode"
+          },
+          "reset": {
+            "type": "boolean",
+            "title": "Reset",
+            "description": "为 true 时清掉后台覆盖，回落到环境变量",
+            "default": false
+          }
+        },
+        "type": "object",
+        "title": "IdentityPatch"
       },
       "InvestRequest": {
         "properties": {

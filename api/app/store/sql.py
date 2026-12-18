@@ -18,6 +18,7 @@ from datetime import timedelta
 from typing import Any
 
 from sqlalchemy import delete, func, select, text, update
+from sqlalchemy.exc import IntegrityError
 
 from app.config import beijing_day, event_config
 from app.db import engine as db_engine, session as db_session
@@ -44,6 +45,7 @@ from app.db.tables import (
     WorkRow,
 )
 from app.domain.clock import iso, now
+from app.errors import conflict
 from app.models import (
     AccountRecord,
     AdminAccountRecord,
@@ -335,6 +337,125 @@ class SqlStore:
             s.expire_all()
             row = s.get(UserRow, uid)
             return int(row.balance) if row is not None else None
+
+    def invest_atomic(
+        self,
+        *,
+        account_id: str,
+        work_id: str,
+        amount: int,
+        comment: str,
+        flags: list[str] | None = None,
+        ip_hash: str | None = None,
+        device_id: str | None = None,
+        idempotency_key: str | None = None,
+        memo: str | None = None,
+    ) -> tuple[int, InvestmentRecord] | None:
+        """注资一步落地：扣余额 + 写投票 + 加持仓 + 记流水（+ 动态），同一个事务。
+
+        早先是 `try_spend` → `add_ledger` → `add_investment` 三次独立提交（三段事务）。
+        每段单独看都正确，连起来却有个小窗口：余额扣掉了、投票还没写，进程被杀、
+        容器被重启、或第三条 SQL 撞上唯一约束，用户的钱就凭空少了而没有对应持仓——
+        这类账对不回来（流水和投票各缺一半，只能人工按日志补）。
+        现在要么全成，要么全滚；余额不足直接返回 None，调用方照旧报「余额不足」。
+        """
+        if amount <= 0:
+            return None
+        stamp = _now()
+        investment_id = str(uuid.uuid4())
+        record = InvestmentRecord(
+            investmentId=investment_id,
+            accountId=account_id,
+            workId=work_id,
+            amount=amount,
+            comment=comment,
+            status="valid",
+            idempotencyKey=idempotency_key,
+            createdAt=stamp,
+            ipHash=ip_hash,
+            deviceId=device_id,
+            flags=list(flags or []),
+        )
+        try:
+            with db_session() as s:
+                deducted = s.execute(
+                    update(UserRow)
+                    .where(UserRow.uid == account_id, UserRow.balance >= amount)
+                    .values(balance=UserRow.balance - amount)
+                    .execution_options(synchronize_session=False)
+                )
+                if (deducted.rowcount or 0) != 1:
+                    return None
+                s.flush()
+                user = s.get(UserRow, account_id)
+                if user is None:  # 理论上不会发生；抛错让整笔回滚，别留下「只扣钱」
+                    raise conflict("账号状态异常，这次注资已取消")
+                balance_after = int(user.balance)
+
+                s.add(
+                    LedgerRow(
+                        ledger_id=uuid.uuid4().hex,
+                        uid=account_id,
+                        kind="vote",
+                        delta=-amount,
+                        balance_after=balance_after,
+                        work_id=work_id,
+                        memo=memo,
+                        created_at=stamp,
+                    )
+                )
+                s.add(
+                    InvestmentRow(
+                        investment_id=investment_id,
+                        account_id=account_id,
+                        work_id=work_id,
+                        amount=amount,
+                        comment=comment,
+                        status="valid",
+                        idempotency_key=idempotency_key,
+                        ip_hash=ip_hash,
+                        device_id=device_id,
+                        flags=record.flags,
+                        created_at=stamp,
+                    )
+                )
+                held = s.get(HoldingRow, {"account_id": account_id, "work_id": work_id})
+                if held is None:
+                    s.add(
+                        HoldingRow(
+                            account_id=account_id,
+                            work_id=work_id,
+                            amount=amount,
+                            updated_at=stamp,
+                        )
+                    )
+                else:
+                    s.execute(
+                        update(HoldingRow)
+                        .where(
+                            HoldingRow.account_id == account_id,
+                            HoldingRow.work_id == work_id,
+                        )
+                        .values(amount=HoldingRow.amount + amount, updated_at=stamp)
+                        .execution_options(synchronize_session=False)
+                    )
+
+                work = s.get(WorkRow, work_id)
+                if work is not None:
+                    s.add(
+                        FeedRow(
+                            work_id=work.work_id,
+                            title=work.title,
+                            number=work.number,
+                            nickname=user.nickname,
+                            avatar_url=user.avatar_url,
+                            created_at=stamp,
+                        )
+                    )
+        except IntegrityError:
+            # 唯一约束兜住的重复提交（同一幂等键并发两次）：整笔回滚，余额没动
+            raise conflict("这笔注资已经提交过了，请刷新余额") from None
+        return balance_after, record
 
     def add_flags(self, uid: str, flags: list[str]) -> list[str]:
         if not flags:

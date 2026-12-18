@@ -790,6 +790,23 @@ class AutofusePatch(BaseModel):
     reset: bool = Field(default=False, description="为 true 时清掉覆盖，回落到默认阈值")
 
 
+IdentityMode = Literal["sso", "local", "both"]
+
+
+class IdentityOut(BaseModel):
+    """登录身份模式：后台可改，改完 10 秒内生效，不用重启。"""
+
+    mode: IdentityMode = Field(description="sso=只认主站 / local=只认活动内注册 / both=都行")
+    envDefault: IdentityMode = Field(description="环境变量里的兜底值")
+    overridden: bool = Field(description="是否有后台覆盖")
+    options: list[str] = Field(description="可选值，给后台下拉框用")
+
+
+class IdentityPatch(BaseModel):
+    mode: IdentityMode | None = None
+    reset: bool = Field(default=False, description="为 true 时清掉后台覆盖，回落到环境变量")
+
+
 class RulesTimelineItem(BaseModel):
     when: str = Field(max_length=40, description="时间范围，如 12.21 – 12.27")
     title: str = Field(max_length=40, description="阶段名")

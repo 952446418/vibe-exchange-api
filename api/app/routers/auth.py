@@ -32,6 +32,7 @@ from app.deps import (
     require_event,
 )
 from app import mailer
+from app.domain import identity as identity_domain
 from app.domain import limits as limits_domain
 from app.domain.clock import iso, now
 from app.errors import forbidden, invalid, need_login, rate_limited
@@ -65,8 +66,6 @@ router = APIRouter(
     responses=ERROR_RESPONSES,
 )
 
-MODES = {"sso", "local", "both"}
-
 # 找回密码：6 位码 15 分钟有效，一个码最多试 5 次
 RESET_PURPOSE = "reset"
 RESET_TTL_MINUTES = 15
@@ -74,9 +73,14 @@ RESET_MAX_ATTEMPTS = 5
 
 
 def identity_mode() -> str:
-    """sso=只认主站；local=只认活动内注册；both=都行。"""
-    mode = os.getenv("VIBE_IDENTITY_MODE", "both").strip().lower()
-    return mode if mode in MODES else "both"
+    """sso=只认主站；local=只认活动内注册；both=都行。
+
+    实际取值在 `app.domain.identity`：后台可改，改完不用重启；
+    没有后台覆盖时才回落到 `VIBE_IDENTITY_MODE`。
+    """
+    from app.domain import identity as identity_domain
+
+    return identity_domain.current()
 
 
 def _utc(stamp: float) -> str:

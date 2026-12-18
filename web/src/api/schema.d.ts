@@ -1105,6 +1105,30 @@ export interface paths {
         patch: operations["patch_patch_autofuse"];
         trace?: never;
     };
+    "/api/v1/events/{eventId}/admin/identity": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 登录身份模式 */
+        get: operations["get_read_identity"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * 切登录身份模式
+         * @description 只有超管能改：切错模式等于把一半人挡在门外。
+         *
+         *     `sso` 时活动内注册会关掉、只认主站票据；`local` 时反过来；
+         *     `both` 两条路都开。已签发的令牌不受影响，不用让在线用户重新登录。
+         */
+        patch: operations["patch_patch_identity"];
+        trace?: never;
+    };
     "/api/v1/events/{eventId}/admin/comments/export": {
         parameters: {
             query?: never;
@@ -1916,6 +1940,12 @@ export interface components {
             /** Requestid */
             requestId?: string;
         };
+        /** Envelope[IdentityOut] */
+        Envelope_IdentityOut_: {
+            data: components["schemas"]["IdentityOut"];
+            /** Requestid */
+            requestId?: string;
+        };
         /** Envelope[InvestResult] */
         Envelope_InvestResult_: {
             data: components["schemas"]["InvestResult"];
@@ -2323,6 +2353,45 @@ export interface components {
             workId: string;
             /** Amount */
             amount: number;
+        };
+        /**
+         * IdentityOut
+         * @description 登录身份模式：后台可改，改完 10 秒内生效，不用重启。
+         */
+        IdentityOut: {
+            /**
+             * Mode
+             * @description sso=只认主站 / local=只认活动内注册 / both=都行
+             * @enum {string}
+             */
+            mode: "sso" | "local" | "both";
+            /**
+             * Envdefault
+             * @description 环境变量里的兜底值
+             * @enum {string}
+             */
+            envDefault: "sso" | "local" | "both";
+            /**
+             * Overridden
+             * @description 是否有后台覆盖
+             */
+            overridden: boolean;
+            /**
+             * Options
+             * @description 可选值，给后台下拉框用
+             */
+            options: string[];
+        };
+        /** IdentityPatch */
+        IdentityPatch: {
+            /** Mode */
+            mode?: ("sso" | "local" | "both") | null;
+            /**
+             * Reset
+             * @description 为 true 时清掉后台覆盖，回落到环境变量
+             * @default false
+             */
+            reset: boolean;
         };
         /** InvestRequest */
         InvestRequest: {
@@ -9615,6 +9684,186 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Envelope_AutofuseOut_"];
+                };
+            };
+            /** @description 参数或业务规则不通过 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 未登录或登录态失效 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 无权限 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 资源不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 状态冲突（重复投票、锁仓、已收盘等） */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 参数结构不合法（已统一包装，不使用默认 422） */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 操作过于频繁，按 Retry-After 退避 */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    get_read_identity: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Device-Id"?: string | null;
+            };
+            path: {
+                /** @description 活动 id，vibe-2026 */
+                eventId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Envelope_IdentityOut_"];
+                };
+            };
+            /** @description 参数或业务规则不通过 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 未登录或登录态失效 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 无权限 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 资源不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 状态冲突（重复投票、锁仓、已收盘等） */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 参数结构不合法（已统一包装，不使用默认 422） */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 操作过于频繁，按 Retry-After 退避 */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    patch_patch_identity: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Device-Id"?: string | null;
+            };
+            path: {
+                /** @description 活动 id，vibe-2026 */
+                eventId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["IdentityPatch"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Envelope_IdentityOut_"];
                 };
             };
             /** @description 参数或业务规则不通过 */

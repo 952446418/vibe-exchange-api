@@ -307,7 +307,12 @@ export function AdminPage() {
         {tab === "review" && <Review />}
         {tab === "risk" && <Risk isOwner={!!isOwner} />}
         {tab === "users" && <Users />}
-        {tab === "event" && <EventSwitch />}
+        {tab === "event" && (
+          <>
+            <EventSwitch />
+            <IdentityCard isOwner={!!isOwner} />
+          </>
+        )}
         {tab === "awards" && <Awards />}
         {tab === "ops" && <Ops />}
         {tab === "settle" && <Settle isOwner={!!isOwner} />}
@@ -720,6 +725,71 @@ function AutofuseCard({ isOwner }: { isOwner: boolean }) {
           恢复默认
         </button>
       </div>
+    </div>
+  );
+}
+
+type IdentityCfg = {
+  mode: "sso" | "local" | "both";
+  envDefault: "sso" | "local" | "both";
+  overridden: boolean;
+  options: string[];
+};
+
+const IDENTITY_MODE_LABEL: Record<string, string> = {
+  sso: "只认主站登录",
+  local: "只认活动内注册",
+  both: "两条路都开",
+};
+
+/** 登录身份模式：开盘当天主站票据抖了，超管要能当场切回活动内登录，不用上机器改 env。 */
+function IdentityCard({ isOwner }: { isOwner: boolean }) {
+  const cfg = useLoad<IdentityCfg>("/admin/identity");
+  const [note, setNote] = useState("");
+
+  if (cfg.error) return <Sect error={cfg.error} onRetry={cfg.reload} />;
+  if (!cfg.data) return <p className={styles.hint}>加载中…</p>;
+  const data = cfg.data;
+
+  async function patch(body: Record<string, unknown>, ok: string) {
+    try {
+      await call("/admin/identity", { method: "PATCH", body: JSON.stringify(body) });
+      setNote(ok);
+      cfg.reload();
+    } catch (e) {
+      setNote(e instanceof Error ? e.message : "操作失败");
+    }
+  }
+
+  return (
+    <div className={styles.card}>
+      {note && <p className={styles.note}>{note}</p>}
+      <p className={styles.hint}>
+        当前模式：<b>{IDENTITY_MODE_LABEL[data.mode]}</b>
+        {data.overridden ? `（后台覆盖，环境变量是「${IDENTITY_MODE_LABEL[data.envDefault]}」）` : "（跟随环境变量）"}
+        。改完 10 秒内生效，不用重启；已登录的人不会被踢下线。
+      </p>
+      <div className={styles.row}>
+        {(["both", "local", "sso"] as const).map((mode) => (
+          <button
+            key={mode}
+            className={data.mode === mode ? "btn" : "btn alt"}
+            disabled={!isOwner || data.mode === mode}
+            title={isOwner ? undefined : "只有超管能切"}
+            onClick={() => void patch({ mode }, `已切到${IDENTITY_MODE_LABEL[mode]}`)}
+          >
+            {IDENTITY_MODE_LABEL[mode]}
+          </button>
+        ))}
+      </div>
+      {data.overridden && (
+        <div className={styles.acts}>
+          <button className="btn alt" disabled={!isOwner} onClick={() => void patch({ reset: true }, "已回落到环境变量")}>
+            回落到环境变量（{IDENTITY_MODE_LABEL[data.envDefault]}）
+          </button>
+        </div>
+      )}
+      {!isOwner && <small>这个开关只有超级管理员能动。</small>}
     </div>
   );
 }

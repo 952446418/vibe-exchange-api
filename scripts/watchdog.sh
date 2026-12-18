@@ -8,7 +8,7 @@
 # 检查项（任一不通过即视为异常）：
 #   1. 首页 200 且是我们自己的 HTML（防上游 502/默认页）
 #   2. API /market 能返回 JSON（防「页面还在、库连不上」）
-#   3. 最新备份不超过 26 小时（防 cron 悄悄死掉）
+#   3. 最新备份不超过 26 小时（防 cron 悄悄死掉）；媒体卷有文件时同样查媒体包
 #   4. 根分区使用率 < 88%（防磁盘写满把 postgres 写挂）
 #
 # 用法：bash scripts/watchdog.sh            # 手动跑一次
@@ -47,6 +47,20 @@ else
   age_h=$(( ( $(date +%s) - $(stat -c %Y "$latest") ) / 3600 ))
   if [ "$age_h" -gt "$MAX_BACKUP_AGE_H" ]; then
     problems+=("备份 ${age_h}h 未更新")
+  fi
+fi
+
+# 3b. 媒体备份新鲜度（只在卷里确实有文件时才查，开盘前空卷不误报）
+media_files=$(docker compose exec -T api sh -c 'find /app/var/media -type f 2>/dev/null | wc -l' 2>/dev/null | tr -d ' \r')
+if [ "${media_files:-0}" -gt 0 ]; then
+  latest_media=$(ls -t "$BACKUP_DIR"/vibe-media-*.tar.gz 2>/dev/null | head -1)
+  if [ -z "$latest_media" ]; then
+    problems+=("媒体没备份（${media_files} 个文件）")
+  else
+    media_age_h=$(( ( $(date +%s) - $(stat -c %Y "$latest_media") ) / 3600 ))
+    if [ "$media_age_h" -gt "$MAX_BACKUP_AGE_H" ]; then
+      problems+=("媒体备份 ${media_age_h}h 未更新")
+    fi
   fi
 fi
 

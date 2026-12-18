@@ -62,6 +62,8 @@ from app.schemas import (
     AuditPage,
     AuditRow,
     AutofuseOut,
+    IdentityOut,
+    IdentityPatch,
     AutofusePatch,
     BroadcastCopy,
     Envelope,
@@ -1495,6 +1497,65 @@ def patch_autofuse(
     summary = ", ".join(f"{name}={value}" for name, value in changes.items())
     _audit(ctx, admin, action="autofuse.update", detail=summary)
     return Envelope(data=_autofuse_out())
+
+
+# —— 登录身份模式：开盘当天主站票据一抖，运营要能自己切回活动内登录 ——
+
+
+def _identity_out() -> IdentityOut:
+    from app.domain import identity as identity_domain
+
+    return IdentityOut(
+        mode=identity_domain.current(),
+        envDefault=identity_domain.env_default(),
+        overridden=identity_domain.overridden(),
+        options=list(identity_domain.MODES),
+    )
+
+
+@router.get("/admin/identity", response_model=Envelope[IdentityOut], summary="登录身份模式")
+def read_identity(admin: AdminDep, ctx: CtxDep) -> Envelope[IdentityOut]:
+    limiter.hit("admin", account_id=admin.accountId, ip_hash=ctx.ipHash)
+    return Envelope(data=_identity_out())
+
+
+@router.patch("/admin/identity", response_model=Envelope[IdentityOut], summary="切登录身份模式")
+def patch_identity(
+    payload: IdentityPatch,
+    admin: AdminActorDep,
+    ctx: CtxDep,
+) -> Envelope[IdentityOut]:
+    """只有超管能改：切错模式等于把一半人挡在门外。
+
+    `sso` 时活动内注册会关掉、只认主站票据；`local` 时反过来；
+    `both` 两条路都开。已签发的令牌不受影响，不用让在线用户重新登录。
+    """
+    from app.domain import identity as identity_domain
+
+    limiter.hit("admin", account_id="admin", ip_hash=ctx.ipHash)
+    if not admin.is_owner:
+        raise forbidden("只有超管能切登录身份模式")
+    from app.security import sso as sso_security
+
+    if payload.mode == "sso" and not sso_security.mock_allowed() and not (
+        os.getenv("VIBE_SSO_SECRET", "").strip()
+    ):
+        raise invalid(
+            "主站票据共享密钥还没配（VIBE_SSO_SECRET 为空），切到 sso 会让用户登不进来"
+        )
+    before = identity_domain.current()
+    try:
+        if payload.reset:
+            identity_domain.reset()
+        elif payload.mode is not None:
+            identity_domain.save(payload.mode)
+        else:
+            return Envelope(data=_identity_out())
+    except ValueError as error:
+        raise invalid(str(error)) from error
+    after = identity_domain.current()
+    _audit(ctx, admin, action="identity.update", detail=f"{before} → {after}")
+    return Envelope(data=_identity_out())
 
 
 # —— 评语研报：≥8 字有效评语导出，结算后直接做《年度投资人评语研报》素材 ——

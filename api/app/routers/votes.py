@@ -103,19 +103,7 @@ def invest(
         )
     )
 
-    # 条件扣款：余额判断和扣减在一条语句里完成，双击/重试不会把余额扣成负数，
-    # 也不会出现「余额 0 但持仓记了两笔」的凭空造票
-    balance = store.try_spend(account.accountId, amount)
-    if balance is None:
-        raise invalid("余额不足，无法完成这次注资", "INSUFFICIENT_BALANCE")
-    store.add_ledger(
-        account.accountId,
-        "vote",
-        -amount,
-        balance,
-        work_id=workId,
-        memo=f"投资 {record.number} {record.title}",
-    )
+    # 先算风控信号，再落账：信号只看这笔之前的历史，不能把自己也算进去
     flags = assess_invest(
         account=account,
         work_id=workId,
@@ -124,7 +112,9 @@ def invest(
         comment=comment,
         store=store,
     )
-    investment = store.add_investment(
+    # 扣款、写票、加持仓、记流水在同一个事务里：中途失败整笔回滚，
+    # 不会再出现「余额扣了、票没落地」这种对不回来的账
+    booked = store.invest_atomic(
         account_id=account.accountId,
         work_id=workId,
         amount=amount,
@@ -133,7 +123,11 @@ def invest(
         ip_hash=ctx.ipHash,
         device_id=ctx.device,
         flags=flags,
+        memo=f"投资 {record.number} {record.title}",
     )
+    if booked is None:
+        raise invalid("余额不足，无法完成这次注资", "INSUFFICIENT_BALANCE")
+    balance, investment = booked
     if flags:
         # 只在命中信号时落审计，避免正常投票把审计表刷满
         store.add_audit(
