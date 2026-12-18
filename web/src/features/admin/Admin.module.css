@@ -82,6 +82,11 @@
   backdrop-filter: blur(10px);
   box-shadow: 0 10px 26px #0006;
   scrollbar-width: thin;
+  /* 十个页签在 960px 下放不满：右边压一道渐隐，提示还能往右划 */
+  mask-image: linear-gradient(to right, #000 calc(100% - 36px), transparent);
+}
+.tabs:hover {
+  mask-image: none;
 }
 .tabs::-webkit-scrollbar {
   height: 6px;
@@ -325,6 +330,42 @@
   font-size: 15px;
   color: var(--ivory);
   letter-spacing: 0.5px;
+}
+
+/* —— 登录方式切换 —— */
+.switch {
+  display: flex;
+  gap: 8px;
+  margin: 4px 0 2px;
+}
+
+.switch button {
+  flex: 1;
+  padding: 9px 12px;
+  font-size: 13px;
+}
+
+/* —— 角色徽标 —— */
+.role {
+  display: inline-block;
+  margin-left: 8px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-style: normal;
+  letter-spacing: 0.4px;
+  vertical-align: 1px;
+}
+
+.role[data-role="owner"] {
+  color: #2b1a06;
+  background: linear-gradient(135deg, #f3d69a, #cfa25c);
+}
+
+.role[data-role="ops"] {
+  color: #cfe3d6;
+  background: #2f4a3c;
+  border: 1px solid #b3884344;
 }
 
 /* —— 页脚提示 —— */

@@ -9,9 +9,10 @@
 
 from __future__ import annotations
 
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import Depends, Header, Path
+from pydantic import BaseModel
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from app.config import EVENT_ID_ALIASES
@@ -72,6 +73,14 @@ def _resolve(token: str, ctx) -> tuple[AccountRecord, bool]:
         expected = tokens.admin_kid()
         if not expected or payload.get("adm_kid") != expected:
             raise forbidden("后台令牌已失效（后台升级或运营密钥已轮换），请重新登录")
+        # 账号令牌：每次请求回查这一行。停用/删除账号即刻失效，
+        # 不用等 12 小时令牌过期，也不依赖黑名单。
+        admin_id = payload.get("adm_aid")
+        if admin_id:
+            row = store.admin_by_id(str(admin_id))
+            if row is None or row.status != "active":
+                raise forbidden("后台账号已停用或不存在，请联系超级管理员")
+            account = account.model_copy(update={"nickname": f"admin/{row.name}"})
     name = payload.get("adm_name")
     if is_admin and isinstance(name, str) and name.strip():
         # 后台令牌由多人共用一个密钥，署名挂在昵称上（统一前缀 admin/），_audit 直接读
@@ -108,6 +117,63 @@ def idempotency_key(
     return value.strip() if value and value.strip() else None
 
 
+class AdminActor(BaseModel):
+    """当前后台操作人。`via=secret` 是超管用运营密钥兜底登录，没有账号行。"""
+
+    id: str | None = None
+    name: str = ""
+    role: Literal["owner", "ops"] = "ops"
+    via: Literal["account", "secret"] = "secret"
+
+    @property
+    def is_owner(self) -> bool:
+        return self.role == "owner"
+
+
+def current_admin(
+    ctx: CtxDep,
+    credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer_scheme)] = None,
+) -> AdminActor:
+    """解析后台令牌里的「是谁、什么角色」，鉴权口径与 `_resolve` 保持一致。"""
+    token = credentials.credentials.strip() if credentials else ""
+    if not token:
+        raise need_login()
+    # 开发身份：`dev:admin` 仍然当超管用（开发和单测的唯一捷径），
+    # 生产环境 `dev_tokens_allowed()` 为 False，这里根本走不到。
+    if token in {"demo"} or token.startswith("dev:"):
+        if not tokens.dev_tokens_allowed():
+            raise forbidden("开发用身份已关闭")
+        dev_id = DEMO_ACCOUNT_ID if token == "demo" else token[4:].strip()
+        if dev_id != ADMIN_ACCOUNT_ID:
+            raise forbidden("需要运营后台权限")
+        return AdminActor(id=None, name="开发管理员", role="owner", via="secret")
+    payload = tokens.verify(token)
+    if not payload.get("adm"):
+        raise forbidden("需要运营后台权限")
+    expected = tokens.admin_kid()
+    if not expected or payload.get("adm_kid") != expected:
+        raise forbidden("后台令牌已失效（后台升级或运营密钥已轮换），请重新登录")
+    role = str(payload.get("adm_role") or "owner")
+    if role not in {"owner", "ops"}:
+        role = "ops"
+    admin_id = payload.get("adm_aid")
+    if admin_id:
+        row = store.admin_by_id(str(admin_id))
+        if row is None or row.status != "active":
+            raise forbidden("后台账号已停用或不存在，请联系超级管理员")
+        return AdminActor(id=row.id, name=row.name, role=row.role, via="account")
+    name = str(payload.get("adm_name") or "").strip() or "运营密钥"
+    return AdminActor(id=None, name=name, role=role, via="secret")
+
+
+def require_owner(actor: Annotated[AdminActor, Depends(current_admin)]) -> AdminActor:
+    if not actor.is_owner:
+        raise forbidden("该操作仅超级管理员可用")
+    return actor
+
+
 AccountDep = Annotated[AccountRecord, Depends(current_account)]
 AdminDep = Annotated[AccountRecord, Depends(admin_account)]
+AdminActorDep = Annotated[AdminActor, Depends(current_admin)]
+OwnerDep = Annotated[AdminActor, Depends(require_owner)]
 IdempotencyDep = Annotated[str | None, Depends(idempotency_key)]

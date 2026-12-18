@@ -16,7 +16,15 @@ from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, Query, Response
 
 from app.config import event_config, phase_at, runtime_flags
-from app.deps import API_PREFIX, ERROR_RESPONSES, AdminDep, require_event
+from app.deps import (
+    API_PREFIX,
+    ERROR_RESPONSES,
+    AdminActor,
+    AdminActorDep,
+    AdminDep,
+    OwnerDep,
+    require_event,
+)
 from app.domain.clock import iso, now
 from app.domain import linkcheck
 from app.domain import rulecopy
@@ -26,6 +34,13 @@ from app.domain.snapshot import take_snapshot as take_snapshot_now
 from app.errors import conflict, forbidden, invalid, not_found
 from app.models import AuditRecord, AwardGrantRecord
 from app.schemas import (
+    AdminAccountCreate,
+    AdminAccountList,
+    AdminAccountOut,
+    AdminAccountPatch,
+    AdminMe,
+    AdminPasswordChange,
+    AdminPasswordLogin,
     AccountStatusRequest,
     AwardGrantPatch,
     AwardGrantRequest,
@@ -69,6 +84,7 @@ from app.schemas import (
     WorkStatusRequest,
     WorkStatusResult,
 )
+from app.security import password as pwd
 from app.security import tokens
 from app.security.context import CtxDep
 from app.security.ratelimit import limiter
@@ -88,6 +104,10 @@ def _actor_label(admin) -> str:
 
     形如 `admin/李梨`；没填署名就是 `admin`，游客操作是 `anonymous`。
     """
+    # 超管专属接口传进来的是 AdminActor（没有活动账号），名字直接取账号显示名
+    if isinstance(admin, AdminActor):
+        name = (admin.name or "").strip()
+        return f"admin/{name}" if name else "admin"
     account_id = getattr(admin, "accountId", None)
     if not account_id:
         return "anonymous"
@@ -143,7 +163,11 @@ def admin_session(payload: AdminLoginRequest, ctx: CtxDep) -> Envelope[AdminSess
         raise invalid("运营密钥不正确", "BAD_ADMIN_SECRET")
     actor = (payload.name or "").strip()[:24] or None
     token, expires_at = tokens.issue(
-        "admin", admin=True, name=actor, ttl=tokens.admin_ttl_seconds()
+        "admin",
+        admin=True,
+        name=actor,
+        role="owner",
+        ttl=tokens.admin_ttl_seconds(),
     )
     _audit(
         ctx,
@@ -157,6 +181,234 @@ def admin_session(payload: AdminLoginRequest, ctx: CtxDep) -> Envelope[AdminSess
             expiresAt=iso(datetime.fromtimestamp(expires_at, tz=timezone.utc)),
             accountId="admin",
             actor=actor,
+            role="owner",
+        )
+    )
+
+
+@router.post(
+    "/admin/login",
+    response_model=Envelope[AdminSession],
+    summary="后台账号登录（邮箱 + 密码）",
+)
+def admin_login(payload: AdminPasswordLogin, ctx: CtxDep) -> Envelope[AdminSession]:
+    """运营用自己的后台账号登录。
+
+    为什么不再共用一把密钥：审计里要能指到具体的人；不同角色能力不同，
+    密钥没法区分「谁能改奖池」。账号是独立表，不占活动用户额度、不上榜单。
+    """
+    limiter.hit("auth", account_id="", ip_hash=ctx.ipHash)
+    email = pwd.normalize_email(payload.email)
+    row = store.admin_by_email(email)
+    stored = store.admin_password_hash(row.id) if row else None
+    # 账号不存在也走一次校验，避免用响应快慢枚举哪些邮箱有后台
+    if not pwd.verify_password(payload.password, stored) or row is None:
+        raise invalid("邮箱或密码不对", "BAD_ADMIN_LOGIN")
+    if row.status != "active":
+        raise forbidden("该后台账号已停用，请联系超级管理员")
+    token, expires_at = tokens.issue(
+        "admin",
+        admin=True,
+        name=row.name,
+        role=row.role,
+        admin_id=row.id,
+        ttl=tokens.admin_ttl_seconds(),
+    )
+    store.admin_update(row.id, {"lastLoginAt": iso(now())})
+    _audit(
+        ctx,
+        admin=None,
+        action="admin.login",
+        target=row.id,
+        detail=f"后台账号登录 · {row.email} · {row.role}",
+    )
+    return Envelope(
+        data=AdminSession(
+            token=token,
+            expiresAt=iso(datetime.fromtimestamp(expires_at, tz=timezone.utc)),
+            accountId="admin",
+            actor=row.name,
+            role=row.role,
+        )
+    )
+
+
+@router.get("/admin/me", response_model=Envelope[AdminMe], summary="当前后台操作人与角色")
+def read_admin_me(actor: AdminActorDep, ctx: CtxDep) -> Envelope[AdminMe]:
+    return Envelope(
+        data=AdminMe(id=actor.id, name=actor.name, role=actor.role, via=actor.via)
+    )
+
+
+@router.post(
+    "/admin/password",
+    response_model=Envelope[AdminMe],
+    summary="改自己的后台密码（需旧密码）",
+)
+def change_own_password(
+    payload: AdminPasswordChange, actor: AdminActorDep, ctx: CtxDep
+) -> Envelope[AdminMe]:
+    """自助改密。运营改自己的，超管也能改自己的；忘记密码只能找超管重置。"""
+    limiter.hit("auth", account_id="admin", ip_hash=ctx.ipHash)
+    if actor.via != "account" or not actor.id:
+        raise invalid("用运营密钥登录的会话不能改密码，请用后台账号登录")
+    old = payload.oldPassword
+    new = payload.newPassword
+    stored = store.admin_password_hash(actor.id)
+    if not pwd.verify_password(old, stored):
+        raise invalid("原密码不对", "BAD_OLD_PASSWORD")
+    problem = pwd.check_strength(new)
+    if problem:
+        raise invalid(problem, "WEAK_PASSWORD")
+    store.admin_update(actor.id, {"password_hash": pwd.hash_password(new)})
+    _audit(ctx, admin=actor, action="admin.password", target=actor.id, detail="后台自助改密")
+    return Envelope(data=AdminMe(id=actor.id, name=actor.name, role=actor.role, via=actor.via))
+
+
+def _owner_count() -> int:
+    return sum(1 for row in store.admin_list() if row.role == "owner" and row.status == "active")
+
+
+@router.get(
+    "/admin/accounts",
+    response_model=Envelope[AdminAccountList],
+    summary="后台账号列表（仅超级管理员）",
+)
+def list_admin_accounts(owner: OwnerDep, ctx: CtxDep) -> Envelope[AdminAccountList]:
+    limiter.hit("admin", account_id="admin", ip_hash=ctx.ipHash)
+    rows = store.admin_list()
+    return Envelope(
+        data=AdminAccountList(
+            items=[
+                AdminAccountOut(
+                    id=row.id,
+                    email=row.email,
+                    name=row.name,
+                    role=row.role,
+                    status=row.status,
+                    createdAt=row.createdAt,
+                    lastLoginAt=row.lastLoginAt,
+                    createdBy=row.createdBy,
+                )
+                for row in rows
+            ]
+        )
+    )
+
+
+@router.post(
+    "/admin/accounts",
+    response_model=Envelope[AdminAccountOut],
+    summary="新增后台账号（仅超级管理员）",
+    status_code=201,
+)
+def create_admin_account(
+    payload: AdminAccountCreate, owner: OwnerDep, ctx: CtxDep
+) -> Envelope[AdminAccountOut]:
+    limiter.hit("admin", account_id="admin", ip_hash=ctx.ipHash)
+    problem = pwd.check_email(payload.email) or pwd.check_strength(payload.password)
+    if problem:
+        raise invalid(problem, "BAD_ADMIN_ACCOUNT")
+    if store.admin_by_email(payload.email):
+        raise conflict("这个邮箱已经有后台账号了", "ADMIN_EMAIL_TAKEN")
+    try:
+        row = store.admin_add(
+            email=pwd.normalize_email(payload.email),
+            name=payload.name,
+            password_hash=pwd.hash_password(payload.password),
+            role=payload.role,
+            created_by=owner.name or None,
+        )
+    except ValueError as exc:
+        raise conflict(str(exc), "ADMIN_EMAIL_TAKEN") from exc
+    _audit(
+        ctx,
+        admin=owner,
+        action="admin.account.create",
+        target=row.id,
+        detail=f"新增后台账号 {row.email} · {row.role}",
+    )
+    return Envelope(
+        data=AdminAccountOut(
+            id=row.id,
+            email=row.email,
+            name=row.name,
+            role=row.role,
+            status=row.status,
+            createdAt=row.createdAt,
+            lastLoginAt=row.lastLoginAt,
+            createdBy=row.createdBy,
+        ),
+    )
+
+
+@router.patch(
+    "/admin/accounts/{adminId}",
+    response_model=Envelope[AdminAccountOut],
+    summary="改后台账号（改名/改角色/停用/重置密码，仅超级管理员）",
+)
+def patch_admin_account(
+    payload: AdminAccountPatch, owner: OwnerDep, ctx: CtxDep, adminId: str
+) -> Envelope[AdminAccountOut]:
+    limiter.hit("admin", account_id="admin", ip_hash=ctx.ipHash)
+    row = store.admin_by_id(adminId)
+    if row is None:
+        raise not_found("后台账号不存在")
+    fields: dict = {}
+    if payload.name is not None:
+        fields["name"] = payload.name
+    if payload.email is not None:
+        problem = pwd.check_email(payload.email)
+        if problem:
+            raise invalid(problem, "BAD_ADMIN_ACCOUNT")
+        fields["email"] = pwd.normalize_email(payload.email)
+    if payload.role is not None:
+        fields["role"] = payload.role
+    if payload.status is not None:
+        fields["status"] = payload.status
+    if payload.password is not None:
+        problem = pwd.check_strength(payload.password)
+        if problem:
+            raise invalid(problem, "WEAK_PASSWORD")
+        fields["password_hash"] = pwd.hash_password(payload.password)
+
+    losing_owner = (row.role == "owner" and row.status == "active") and (
+        fields.get("role", "owner") != "owner" or fields.get("status", "active") != "active"
+    )
+    if losing_owner and _owner_count() <= 1:
+        raise invalid("这是最后一个在用的超级管理员，不能降级或停用", "LAST_OWNER")
+
+    updated = store.admin_update(adminId, fields)
+    if updated is None:
+        raise not_found("后台账号不存在")
+    changes = [
+        f"{key}={value}"
+        for key, value in (
+            ("name", payload.name),
+            ("email", payload.email),
+            ("role", payload.role),
+            ("status", payload.status),
+            ("password", "已重置" if payload.password else None),
+        )
+        if value is not None
+    ]
+    _audit(
+        ctx,
+        admin=owner,
+        action="admin.account.update",
+        target=adminId,
+        detail=f"{row.email} · " + ("，".join(changes) or "无变更"),
+    )
+    return Envelope(
+        data=AdminAccountOut(
+            id=updated.id,
+            email=updated.email,
+            name=updated.name,
+            role=updated.role,
+            status=updated.status,
+            createdAt=updated.createdAt,
+            lastLoginAt=updated.lastLoginAt,
+            createdBy=updated.createdBy,
         )
     )
 
@@ -398,11 +650,11 @@ def preview_settlement(admin: AdminDep, ctx: CtxDep) -> Envelope[Settlement]:
 
 @router.get(
     "/admin/settlement/export",
-    summary="结算名单导出（CSV，奖金列按总池换算）",
+    summary="结算名单导出（CSV，奖金列按总池换算，仅超级管理员）",
     response_class=Response,
 )
 def export_settlement(
-    admin: AdminDep,
+    admin: OwnerDep,
     ctx: CtxDep,
     totalPool: float | None = Query(
         default=None,
@@ -417,7 +669,7 @@ def export_settlement(
     总池优先取本次请求带的 `?totalPool=`，没带就用后台「奖池与分配」里配的值；
     两处都没有（=0）时金额列留空，只出比例。
     """
-    limiter.hit("admin", account_id=admin.accountId, ip_hash=ctx.ipHash)
+    limiter.hit("admin", account_id="admin", ip_hash=ctx.ipHash)
     from app.domain import awards as awards_domain
 
     if totalPool is None:
@@ -956,14 +1208,14 @@ def read_awards_config(admin: AdminDep, ctx: CtxDep) -> Envelope[AwardsConfigOut
 @router.patch(
     "/admin/awards/config",
     response_model=Envelope[AwardsConfigOut],
-    summary="改奖池与分配口径（结算预览与导出立即生效）",
+    summary="改奖池与分配口径（结算预览与导出立即生效，仅超级管理员）",
 )
 def patch_awards_config(
-    payload: AwardsConfigPatch, admin: AdminDep, ctx: CtxDep
+    payload: AwardsConfigPatch, admin: OwnerDep, ctx: CtxDep
 ) -> Envelope[AwardsConfigOut]:
     from app.domain import awards as awards_domain
 
-    limiter.hit("admin", account_id=admin.accountId, ip_hash=ctx.ipHash)
+    limiter.hit("admin", account_id="admin", ip_hash=ctx.ipHash)
     if payload.reset:
         awards_domain.reset()
         _audit(ctx, admin, action="awards.reset", detail="奖池与分配口径回落默认")

@@ -272,6 +272,7 @@ __all__ = [
     "UserIdentityRow",
     "UserRow",
     "WorkRow",
+    "AdminUserRow",
 ]
 
 
@@ -287,6 +288,28 @@ class SettingRow(Base):
     k: Mapped[str] = mapped_column(String(64), primary_key=True)
     v: Mapped[str] = mapped_column(Text)
     updated_at: Mapped[str] = mapped_column(String(40))
+
+
+class AdminUserRow(Base):
+    """运营后台账号：**独立于活动用户**，不占投资人额度、不上榜单。
+
+    为什么要账号化：之前所有人共用一个 `VIBE_ADMIN_SECRET`，谁也说不清审计里
+    `admin/李梨` 是不是本人，也做不到「运营改不了奖池」。一个账号一行，角色挂在行上，
+    停用即当场失效（每次请求都回查状态，不靠令牌自然过期）。
+    """
+
+    __tablename__ = "admin_users"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    email: Mapped[str] = mapped_column(String(190), nullable=False)
+    name: Mapped[str] = mapped_column(String(48), nullable=False)
+    password_hash: Mapped[str] = mapped_column(String(255), nullable=False)
+    # owner=超级管理员（唯一能管账号、奖池、结算导出）；ops=运营
+    role: Mapped[str] = mapped_column(String(16), nullable=False, default="ops")
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="active")
+    created_at: Mapped[str] = mapped_column(String(40), nullable=False)
+    last_login_at: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    created_by: Mapped[str | None] = mapped_column(String(48), nullable=True)
 
 
 class DeviceBindingRow(Base):

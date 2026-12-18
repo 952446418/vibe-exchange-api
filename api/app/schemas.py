@@ -549,11 +549,59 @@ class AdminLoginRequest(BaseModel):
     )
 
 
+class AdminPasswordLogin(BaseModel):
+    email: str = Field(min_length=3, max_length=190, description="后台账号邮箱")
+    password: str = Field(min_length=1, max_length=128, description="后台账号密码")
+
+
+class AdminPasswordChange(BaseModel):
+    oldPassword: str = Field(min_length=1, max_length=128)
+    newPassword: str = Field(min_length=8, max_length=128)
+
+
+class AdminAccountOut(BaseModel):
+    id: str
+    email: str
+    name: str
+    role: str = Field(description="owner=超级管理员，ops=运营")
+    status: str = Field(description="active=在用，disabled=已停用")
+    createdAt: str
+    lastLoginAt: str | None = None
+    createdBy: str | None = None
+
+
+class AdminAccountList(BaseModel):
+    items: list[AdminAccountOut]
+
+
+class AdminAccountCreate(BaseModel):
+    email: str = Field(max_length=190)
+    name: str = Field(min_length=1, max_length=24, description="显示名，进审计")
+    password: str = Field(min_length=8, max_length=128)
+    role: str = Field(default="ops", pattern="^(owner|ops)$")
+
+
+class AdminAccountPatch(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=24)
+    email: str | None = Field(default=None, min_length=3, max_length=190)
+    role: str | None = Field(default=None, pattern="^(owner|ops)$")
+    status: str | None = Field(default=None, pattern="^(active|disabled)$")
+    password: str | None = Field(default=None, min_length=8, max_length=128)
+
+
+class AdminMe(BaseModel):
+    id: str | None = Field(default=None, description="后台账号 id；用运营密钥登录时为空")
+    name: str
+    role: str = Field(description="owner=超级管理员，ops=运营")
+    via: str = Field(description="account=账号密码登录，secret=运营密钥兜底")
+
+
 class AdminSession(BaseModel):
     token: str
     expiresAt: str
     actor: str | None = Field(default=None, description="本次会话的运营署名，未填则空")
     accountId: str
+    role: str = Field(default="owner", description="owner=超级管理员，ops=运营")
 
 
 class LinkCheckResult(BaseModel):

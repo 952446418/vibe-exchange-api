@@ -35,6 +35,19 @@ class WorkRecord(BaseModel):
     createdAt: str
 
 
+class AdminAccountRecord(BaseModel):
+    """后台账号（与活动用户完全分开，不进榜单、不占额度）。"""
+
+    id: str
+    email: str
+    name: str
+    role: Literal["owner", "ops"] = "ops"
+    status: Literal["active", "disabled"] = "active"
+    createdAt: str
+    lastLoginAt: str | None = None
+    createdBy: str | None = None
+
+
 class AccountRecord(BaseModel):
     """活动侧用户：**accountId 就是我们自己的 uid**，全站主键。
 

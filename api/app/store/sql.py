@@ -22,6 +22,7 @@ from sqlalchemy import delete, func, select, text, update
 from app.config import beijing_day, event_config
 from app.db import engine as db_engine, session as db_session
 from app.db.tables import (
+    AdminUserRow,
     AuditRow,
     AwardGrantRow,
     Base,
@@ -44,6 +45,7 @@ from app.db.tables import (
 from app.domain.clock import iso, now
 from app.models import (
     AccountRecord,
+    AdminAccountRecord,
     AuditRecord,
     AwardGrantRecord,
     FeedRecord,
@@ -113,6 +115,9 @@ class SqlStore:
             # 邮箱唯一（不区分大小写）：只对非空生效，游客账号可以都没有邮箱
             "CREATE UNIQUE INDEX IF NOT EXISTS ux_users_email ON event_users (LOWER(email))"
             " WHERE email IS NOT NULL",
+            # 后台账号邮箱唯一：应用层也查，但数据库这层兜住并发建号
+            "CREATE UNIQUE INDEX IF NOT EXISTS ux_admin_users_email"
+            " ON admin_users (LOWER(email))",
         ]
         with engine.begin() as conn:
             for sql in statements:
@@ -612,6 +617,101 @@ class SqlStore:
             "sharesClaimed": int(shares or 0),
             "worksSubmitted": int(works or 0),
         }
+
+    # —— 后台账号 ——
+
+    @staticmethod
+    def _admin_record(row: AdminUserRow) -> AdminAccountRecord:
+        return AdminAccountRecord(
+            id=row.id,
+            email=row.email,
+            name=row.name,
+            role=row.role,  # type: ignore[arg-type]
+            status=row.status,  # type: ignore[arg-type]
+            createdAt=row.created_at,
+            lastLoginAt=row.last_login_at,
+            createdBy=row.created_by,
+        )
+
+    def admin_by_email(self, email: str) -> AdminAccountRecord | None:
+        target = (email or "").strip().lower()
+        if not target:
+            return None
+        with db_session() as s:
+            row = s.execute(
+                select(AdminUserRow).where(func.lower(AdminUserRow.email) == target)
+            ).scalars().first()
+            return self._admin_record(row) if row else None
+
+    def admin_by_id(self, admin_id: str) -> AdminAccountRecord | None:
+        with db_session() as s:
+            row = s.get(AdminUserRow, (admin_id or "").strip())
+            return self._admin_record(row) if row else None
+
+    def admin_list(self) -> list[AdminAccountRecord]:
+        with db_session() as s:
+            rows = s.execute(
+                select(AdminUserRow).order_by(AdminUserRow.created_at)
+            ).scalars().all()
+            return [self._admin_record(row) for row in rows]
+
+    def admin_add(
+        self,
+        *,
+        email: str,
+        name: str,
+        password_hash: str,
+        role: str,
+        created_by: str | None = None,
+    ) -> AdminAccountRecord:
+        if self.admin_by_email(email):
+            raise ValueError("邮箱已被其他后台账号使用")
+        row = AdminUserRow(
+            id=f"a-{uuid.uuid4().hex[:10]}",
+            email=email.strip().lower(),
+            name=name.strip(),
+            password_hash=password_hash,
+            role=role,
+            status="active",
+            created_at=_now(),
+            created_by=created_by,
+        )
+        with db_session() as s:
+            s.add(row)
+        return self._admin_record(row)
+
+    def admin_password_hash(self, admin_id: str) -> str | None:
+        with db_session() as s:
+            row = s.get(AdminUserRow, (admin_id or "").strip())
+            return row.password_hash if row else None
+
+    def admin_update(self, admin_id: str, fields: dict) -> AdminAccountRecord | None:
+        with db_session() as s:
+            row = s.get(AdminUserRow, (admin_id or "").strip())
+            if row is None:
+                return None
+            if fields.get("email"):
+                email = str(fields["email"]).strip().lower()
+                other = s.execute(
+                    select(AdminUserRow).where(
+                        func.lower(AdminUserRow.email) == email, AdminUserRow.id != row.id
+                    )
+                ).scalars().first()
+                if other is not None:
+                    raise ValueError("邮箱已被其他后台账号使用")
+                row.email = email
+            for key, column in (
+                ("name", "name"),
+                ("role", "role"),
+                ("status", "status"),
+                ("lastLoginAt", "last_login_at"),
+                ("password_hash", "password_hash"),
+            ):
+                value = fields.get(key)
+                if value:
+                    setattr(row, column, value)
+            s.flush()
+            return self._admin_record(row)
 
     # —— 审计 ——
 

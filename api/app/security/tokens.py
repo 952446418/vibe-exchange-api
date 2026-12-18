@@ -103,6 +103,8 @@ def issue(
     admin: bool = False,
     ttl: int = DEFAULT_TTL,
     name: str | None = None,
+    role: str | None = None,
+    admin_id: str | None = None,
 ) -> tuple[str, int]:
     """签发令牌，返回 (token, 过期时间戳)。
 
@@ -120,6 +122,11 @@ def issue(
     }
     if admin:
         payload["adm_kid"] = admin_kid()
+        # owner=超级管理员 / ops=运营；密钥登录视为 owner（兜底入口只给超管）
+        payload["adm_role"] = role or "owner"
+        if admin_id:
+            # 账号令牌：每次请求回查这行是否还在、是否被停用，停用即刻失效
+            payload["adm_aid"] = admin_id
         if name:
             payload["adm_name"] = name.strip()[:24]
     body = _b64(json.dumps(payload, separators=(",", ":"), sort_keys=True).encode())

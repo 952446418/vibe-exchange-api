@@ -12,6 +12,7 @@ from app.config import beijing_day, event_config
 from app.domain.clock import iso, now
 from app.models import (
     AccountRecord,
+    AdminAccountRecord,
     AuditRecord,
     AwardGrantRecord,
     FeedRecord,
@@ -77,6 +78,9 @@ class Store:
         self.idempotency: dict[str, object] = {}
         # 日期 → 当日 12:00 快照（内存实现只用于演示，重启即丢）
         self.rank_snapshots: dict[str, dict] = {}
+        # 后台账号：id → 记录（邮箱密码登录，与活动用户完全分开）
+        self.admin_accounts: dict[str, AdminAccountRecord] = {}
+        self.admin_credentials: dict[str, str] = {}
         self._seed()
 
     def _seed(self) -> None:
@@ -410,6 +414,69 @@ class Store:
             record.note = note
         record.updatedAt = iso(now())
         return record
+
+    # —— 后台账号 ——
+
+    def admin_by_email(self, email: str) -> AdminAccountRecord | None:
+        target = (email or "").strip().lower()
+        if not target:
+            return None
+        for row in self.admin_accounts.values():
+            if row.email.lower() == target:
+                return row.model_copy()
+        return None
+
+    def admin_by_id(self, admin_id: str) -> AdminAccountRecord | None:
+        row = self.admin_accounts.get((admin_id or "").strip())
+        return row.model_copy() if row else None
+
+    def admin_list(self) -> list[AdminAccountRecord]:
+        rows = sorted(self.admin_accounts.values(), key=lambda r: r.createdAt)
+        return [row.model_copy() for row in rows]
+
+    def admin_add(
+        self,
+        *,
+        email: str,
+        name: str,
+        password_hash: str,
+        role: str,
+        created_by: str | None = None,
+    ) -> AdminAccountRecord:
+        if self.admin_by_email(email):
+            raise ValueError("邮箱已被其他后台账号使用")
+        record = AdminAccountRecord(
+            id=f"a-{uuid.uuid4().hex[:10]}",
+            email=email.strip().lower(),
+            name=name.strip(),
+            role=role,  # type: ignore[arg-type]
+            status="active",
+            createdAt=iso(now()),
+            createdBy=created_by,
+        )
+        self.admin_accounts[record.id] = record.model_copy()
+        self.admin_credentials[record.id] = password_hash
+        return record
+
+    def admin_password_hash(self, admin_id: str) -> str | None:
+        return self.admin_credentials.get(admin_id)
+
+    def admin_update(self, admin_id: str, fields: dict) -> AdminAccountRecord | None:
+        row = self.admin_accounts.get(admin_id)
+        if row is None:
+            return None
+        if "email" in fields and fields["email"]:
+            email = str(fields["email"]).strip().lower()
+            other = self.admin_by_email(email)
+            if other and other.id != admin_id:
+                raise ValueError("邮箱已被其他后台账号使用")
+            row.email = email
+        for key in ("name", "role", "status", "lastLoginAt"):
+            if key in fields and fields[key] is not None:
+                setattr(row, key, fields[key])
+        if "password_hash" in fields and fields["password_hash"]:
+            self.admin_credentials[admin_id] = fields["password_hash"]
+        return row.model_copy()
 
     # —— 审计 ——
 

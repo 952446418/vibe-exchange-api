@@ -59,7 +59,8 @@ type Tab =
   | "ops"
   | "settle"
   | "copy"
-  | "audit";
+  | "audit"
+  | "accounts";
 const tabs: [Tab, string][] = [
   ["review", "作品审核"],
   ["risk", "可疑投票"],
@@ -70,16 +71,77 @@ const tabs: [Tab, string][] = [
   ["settle", "结算与快照"],
   ["copy", "规则与限流"],
   ["audit", "审计流水"],
+  ["accounts", "后台账号"],
 ];
+
+type AdminMe = {
+  id: string | null;
+  name: string;
+  role: "owner" | "ops";
+  via: "account" | "secret";
+};
+
+const ROLE_LABEL: Record<AdminMe["role"], string> = { owner: "超级管理员", ops: "运营" };
 
 export function AdminPage() {
   const [token, setToken] = useState(() => localStorage.getItem(KEY) ?? "");
+  const [me, setMe] = useState<AdminMe | null>(null);
+  const [mode, setMode] = useState<"account" | "secret">("account");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
   const [secret, setSecret] = useState("");
-  const [actor, setActor] = useState(() => localStorage.getItem(ACTOR_KEY) ?? "");
+  const [actor, setActor] = useState("");
   const [error, setError] = useState("");
   const [tab, setTab] = useState<Tab>("review");
 
-  async function login() {
+  // 有令牌就先问「我是谁」：角色决定看到哪些页签、哪些按钮能点。
+  // 令牌失效（账号被停用、密钥轮换）时直接退回登录页，不让人对着空后台点。
+  useEffect(() => {
+    if (!token) return;
+    let alive = true;
+    call<AdminMe>("/admin/me")
+      .then((next) => {
+        if (!alive) return;
+        setMe(next);
+        localStorage.setItem(ACTOR_KEY, next.name);
+      })
+      .catch(() => {
+        if (!alive) return;
+        localStorage.removeItem(KEY);
+        setToken("");
+        setMe(null);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [token]);
+
+  function accept(body: { token: string; actor?: string | null; role?: string }) {
+    localStorage.setItem(KEY, body.token);
+    if (body.actor) localStorage.setItem(ACTOR_KEY, body.actor);
+    setMe(null);
+    setToken(body.token);
+  }
+
+  async function loginAccount() {
+    setError("");
+    try {
+      const response = await fetch(`${API}/admin/login`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ email: email.trim(), password }),
+      });
+      const body = await response.json();
+      if (!response.ok || !body?.data?.token)
+        throw new Error(body?.error?.message ?? "登录失败");
+      accept(body.data);
+      setPassword("");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "登录失败");
+    }
+  }
+
+  async function loginSecret() {
     setError("");
     try {
       const response = await fetch(`${API}/admin/session`, {
@@ -90,13 +152,18 @@ export function AdminPage() {
       const body = await response.json();
       if (!response.ok || !body?.data?.token)
         throw new Error(body?.error?.message ?? "登录失败");
-      localStorage.setItem(KEY, body.data.token);
-      if (body.data.actor) localStorage.setItem(ACTOR_KEY, body.data.actor);
-      setToken(body.data.token);
+      accept(body.data);
       setSecret("");
     } catch (e) {
       setError(e instanceof Error ? e.message : "登录失败");
     }
+  }
+
+  function logout() {
+    localStorage.removeItem(KEY);
+    localStorage.removeItem(ACTOR_KEY);
+    setToken("");
+    setMe(null);
   }
 
   if (!token)
@@ -112,32 +179,95 @@ export function AdminPage() {
           </div>
           <section className={`panel ${styles.login}`}>
             <h2>进入后台</h2>
-            <p className={styles.hint}>
-              输入服务器上 `VIBE_ADMIN_SECRET` 配的运营密钥，换取 12 小时有效的后台令牌。
-            </p>
-          <div className={styles.row}>
-            <input
-              type="password"
-              value={secret}
-              placeholder="运营密钥"
-              onChange={(e) => setSecret(e.target.value)}
-              onKeyDown={(e) => e.key === "Enter" && void login()}
-            />
-            <input
-              value={actor}
-              placeholder="你的名字（写进审计，可留空）"
-              onChange={(e) => setActor(e.target.value)}
-              onKeyDown={(e) => e.key === "Enter" && void login()}
-            />
-            <button className="btn" onClick={() => void login()} disabled={!secret}>
-              进入
-            </button>
-          </div>
+            <div className={styles.switch}>
+              <button
+                className={mode === "account" ? "btn" : "btn alt"}
+                onClick={() => {
+                  setMode("account");
+                  setError("");
+                }}
+              >
+                账号登录
+              </button>
+              <button
+                className={mode === "secret" ? "btn" : "btn alt"}
+                onClick={() => {
+                  setMode("secret");
+                  setError("");
+                }}
+              >
+                运营密钥（超管兜底）
+              </button>
+            </div>
+            {mode === "account" ? (
+              <>
+                <p className={styles.hint}>
+                  用发给你的后台账号邮箱和密码登录。没有账号找李梨开，忘记密码也找他重置。
+                </p>
+                <div className={styles.row}>
+                  <input
+                    type="email"
+                    value={email}
+                    placeholder="邮箱"
+                    autoComplete="username"
+                    onChange={(e) => setEmail(e.target.value)}
+                    onKeyDown={(e) => e.key === "Enter" && void loginAccount()}
+                  />
+                  <input
+                    type="password"
+                    value={password}
+                    placeholder="密码"
+                    autoComplete="current-password"
+                    onChange={(e) => setPassword(e.target.value)}
+                    onKeyDown={(e) => e.key === "Enter" && void loginAccount()}
+                  />
+                  <button
+                    className="btn"
+                    onClick={() => void loginAccount()}
+                    disabled={!email.trim() || !password}
+                  >
+                    进入
+                  </button>
+                </div>
+              </>
+            ) : (
+              <>
+                <p className={styles.hint}>
+                  服务器上 `VIBE_ADMIN_SECRET` 配的运营密钥，按超级管理员进入。
+                  账号体系正常时不用这条，留在这是为了防止把所有人锁在门外。
+                </p>
+                <div className={styles.row}>
+                  <input
+                    type="password"
+                    value={secret}
+                    placeholder="运营密钥"
+                    onChange={(e) => setSecret(e.target.value)}
+                    onKeyDown={(e) => e.key === "Enter" && void loginSecret()}
+                  />
+                  <input
+                    value={actor}
+                    placeholder="你的名字（写进审计，可留空）"
+                    onChange={(e) => setActor(e.target.value)}
+                    onKeyDown={(e) => e.key === "Enter" && void loginSecret()}
+                  />
+                  <button
+                    className="btn"
+                    onClick={() => void loginSecret()}
+                    disabled={!secret}
+                  >
+                    进入
+                  </button>
+                </div>
+              </>
+            )}
             {error && <p className={styles.error}>{error}</p>}
           </section>
         </div>
       </div>
     );
+
+  const isOwner = me?.role === "owner";
+  const visibleTabs = tabs.filter(([id]) => id !== "accounts" || isOwner);
 
   return (
     <div className={styles.shell}>
@@ -146,20 +276,21 @@ export function AdminPage() {
           <div className={styles.who}>
             <small className={styles.kicker}>VIBE　/　CONSOLE</small>
             <h1>运营后台</h1>
-            {actor && <span className={styles.actor}>{actor}</span>}
+            {me && (
+              <span className={styles.actor}>
+                {me.name}
+                <em className={styles.role} data-role={me.role}>
+                  {ROLE_LABEL[me.role]}
+                </em>
+              </span>
+            )}
           </div>
-          <button
-            className="btn alt"
-            onClick={() => {
-              localStorage.removeItem(KEY);
-              setToken("");
-            }}
-          >
+          <button className="btn alt" onClick={logout}>
             退出
           </button>
         </div>
         <nav className={styles.tabs}>
-          {tabs.map(([id, label]) => (
+          {visibleTabs.map(([id, label]) => (
             <button
               key={id}
               aria-current={tab === id ? "page" : undefined}
@@ -175,11 +306,13 @@ export function AdminPage() {
         {tab === "event" && <EventSwitch />}
         {tab === "awards" && <Awards />}
         {tab === "ops" && <Ops />}
-        {tab === "settle" && <Settle />}
+        {tab === "settle" && <Settle isOwner={!!isOwner} />}
         {tab === "copy" && <CopyAndLimits />}
         {tab === "audit" && <Audit />}
+        {tab === "accounts" && isOwner && <Accounts selfId={me?.id ?? null} />}
         <p className={styles.foot}>
           后台所有写操作都留审计（谁、什么时候、改了什么），可疑投票与封停可恢复；不确定就先去「审计流水」看一眼。
+          奖池、结算导出与后台账号只有超级管理员能动。
         </p>
       </div>
     </div>
@@ -1038,7 +1171,7 @@ function Ops() {
   );
 }
 
-function Settle() {
+function Settle({ isOwner }: { isOwner: boolean }) {
   const awards = useLoad<{
     totalPool: number;
     creatorPoolShare: number;
@@ -1067,6 +1200,10 @@ function Settle() {
   }, [awards.data, awardForm]);
 
   async function saveAwards(reset = false) {
+    if (!isOwner) {
+      setAwardNote("奖池只给超级管理员改，这一步请找李梨");
+      return;
+    }
     try {
       if (reset) {
         await call("/admin/awards/config", {
@@ -1110,6 +1247,10 @@ function Settle() {
   const [note, setNote] = useState("");
 
   async function exportCsv() {
+    if (!isOwner) {
+      setNote("结算导出只给超级管理员，避免口径被改过之后又出一份名单");
+      return;
+    }
     try {
       const token = localStorage.getItem(KEY) ?? "";
       const query = pool ? `?totalPool=${encodeURIComponent(pool)}` : "";
@@ -1203,13 +1344,24 @@ function Settle() {
             ))}
           </div>
           <div className={styles.row}>
-            <button className="btn" onClick={() => void saveAwards()}>
+            <button
+              className="btn"
+              onClick={() => void saveAwards()}
+              disabled={!isOwner}
+              title={isOwner ? undefined : "仅超级管理员可改"}
+            >
               保存奖池口径
             </button>
-            <button className="btn alt" onClick={() => void saveAwards(true)}>
+            <button
+              className="btn alt"
+              onClick={() => void saveAwards(true)}
+              disabled={!isOwner}
+              title={isOwner ? undefined : "仅超级管理员可改"}
+            >
               回滚默认
             </button>
             {awards.data?.overridden && <small>（当前为后台覆盖值）</small>}
+            {!isOwner && <small>奖池与分配只有超级管理员能改</small>}
           </div>
           {awardNote && <p className={styles.note}>{awardNote}</p>}
         </>
@@ -1231,9 +1383,15 @@ function Settle() {
               placeholder="奖金总额（元），留空只出比例"
               inputMode="numeric"
             />
-            <button className="btn" onClick={() => void exportCsv()}>
+            <button
+              className="btn"
+              onClick={() => void exportCsv()}
+              disabled={!isOwner}
+              title={isOwner ? undefined : "仅超级管理员可导出"}
+            >
               下载发奖名单 CSV
             </button>
+            {!isOwner && <small>导出只给超级管理员</small>}
           </div>
           <table className={styles.table}>
             <thead>
@@ -1272,6 +1430,197 @@ function Settle() {
           </li>
         ))}
       </ul>
+    </Sect>
+  );
+}
+
+type AdminAccount = {
+  id: string;
+  email: string;
+  name: string;
+  role: "owner" | "ops";
+  status: "active" | "disabled";
+  createdAt: string;
+  lastLoginAt: string | null;
+  createdBy: string | null;
+};
+
+/**
+ * 后台账号管理（仅超级管理员）。
+ *
+ * 运营各用各的账号，不是共用一个密钥：审计能指到人，角色决定能不能碰钱。
+ * 停用是当场生效的（后端每次请求回查账号状态），不用等令牌过期。
+ */
+function Accounts({ selfId }: { selfId: string | null }) {
+  const list = useLoad<{ items: AdminAccount[] }>("/admin/accounts");
+  const [note, setNote] = useState("");
+  const [form, setForm] = useState({ email: "", name: "", password: "", role: "ops" });
+  const [resetting, setResetting] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+
+  async function create() {
+    setNote("");
+    try {
+      await call<AdminAccount>("/admin/accounts", {
+        method: "POST",
+        body: JSON.stringify({ ...form, email: form.email.trim(), name: form.name.trim() }),
+      });
+      setForm({ email: "", name: "", password: "", role: "ops" });
+      setNote("已建立，把邮箱和初始密码发给他，让他登录后自己改");
+      list.reload();
+    } catch (e) {
+      setNote(e instanceof Error ? e.message : "建立失败");
+    }
+  }
+
+  async function patch(id: string, body: Record<string, string>, done: string) {
+    setNote("");
+    try {
+      await call<AdminAccount>(`/admin/accounts/${id}`, {
+        method: "PATCH",
+        body: JSON.stringify(body),
+      });
+      setNote(done);
+      list.reload();
+    } catch (e) {
+      setNote(e instanceof Error ? e.message : "操作失败");
+    }
+  }
+
+  return (
+    <Sect>
+      {note && <p className={styles.note}>{note}</p>}
+      <h2>新增账号</h2>
+      <p className={styles.hint}>
+        运营只做日常：审稿、复核可疑投票、封停、开关盘、发奖台账、规则文案与限流。
+        超管多三件：改奖池、导出结算、管这份名单。密码至少 8 位且带字母和数字。
+      </p>
+      <div className={styles.row}>
+        <input
+          value={form.email}
+          placeholder="邮箱"
+          onChange={(e) => setForm({ ...form, email: e.target.value })}
+        />
+        <input
+          value={form.name}
+          placeholder="显示名（进审计）"
+          onChange={(e) => setForm({ ...form, name: e.target.value })}
+        />
+        <input
+          type="password"
+          value={form.password}
+          placeholder="初始密码"
+          onChange={(e) => setForm({ ...form, password: e.target.value })}
+        />
+        <select
+          value={form.role}
+          onChange={(e) => setForm({ ...form, role: e.target.value })}
+        >
+          <option value="ops">运营</option>
+          <option value="owner">超级管理员</option>
+        </select>
+        <button
+          className="btn"
+          onClick={() => void create()}
+          disabled={!form.email.trim() || !form.name.trim() || form.password.length < 8}
+        >
+          新增
+        </button>
+      </div>
+
+      <h2>现有账号</h2>
+      <table className={styles.table}>
+        <thead>
+          <tr>
+            <th>显示名</th>
+            <th>邮箱</th>
+            <th>角色</th>
+            <th>状态</th>
+            <th>最近登录</th>
+            <th>操作</th>
+          </tr>
+        </thead>
+        <tbody>
+          {(list.data?.items ?? []).map((row) => (
+            <tr key={row.id}>
+              <td>
+                {row.name}
+                {row.id === selfId && <small>（我）</small>}
+              </td>
+              <td>{row.email}</td>
+              <td>
+                <em className={styles.role} data-role={row.role}>
+                  {ROLE_LABEL[row.role]}
+                </em>
+              </td>
+              <td>{row.status === "active" ? "在用" : "已停用"}</td>
+              <td>{row.lastLoginAt ?? "—"}</td>
+              <td className={styles.acts}>
+                <button
+                  onClick={() =>
+                    void patch(
+                      row.id,
+                      { role: row.role === "owner" ? "ops" : "owner" },
+                      `${row.name} 已改为${row.role === "owner" ? "运营" : "超级管理员"}`,
+                    )
+                  }
+                >
+                  {row.role === "owner" ? "降为运营" : "升为超管"}
+                </button>
+                <button
+                  onClick={() =>
+                    void patch(
+                      row.id,
+                      { status: row.status === "active" ? "disabled" : "active" },
+                      `${row.name} 已${row.status === "active" ? "停用" : "恢复"}`,
+                    )
+                  }
+                >
+                  {row.status === "active" ? "停用" : "恢复"}
+                </button>
+                <button
+                  onClick={() => {
+                    setResetting(row.id);
+                    setNewPassword("");
+                  }}
+                >
+                  重置密码
+                </button>
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+
+      {resetting && (
+        <div className={styles.row}>
+          <span>给 {list.data?.items.find((r) => r.id === resetting)?.name} 设新密码</span>
+          <input
+            type="password"
+            value={newPassword}
+            placeholder="新密码（≥8 位，字母+数字）"
+            onChange={(e) => setNewPassword(e.target.value)}
+          />
+          <button
+            className="btn"
+            disabled={newPassword.length < 8}
+            onClick={() => {
+              void patch(resetting, { password: newPassword }, "密码已重置，旧密码立即失效");
+              setResetting("");
+            }}
+          >
+            确认重置
+          </button>
+          <button className="btn alt" onClick={() => setResetting("")}>
+            取消
+          </button>
+        </div>
+      )}
+
+      <p className={styles.hint}>
+        停用当场生效：对方手里的令牌下一次请求就会被拒，不用等 12 小时过期。
+        最后一个在用的超级管理员不能被降级或停用，这是防止把自己锁在门外。
+      </p>
     </Sect>
   );
 }
