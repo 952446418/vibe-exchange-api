@@ -368,6 +368,77 @@
   border: 1px solid #b3884344;
 }
 
+/* —— 身份筛选胶囊 —— */
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 2px 0 10px;
+}
+
+.chip {
+  padding: 5px 13px;
+  border-radius: 999px;
+  border: 1px solid #b3884355;
+  background: #0d1a15;
+  color: #a9c2b1;
+  font-size: 12.5px;
+  cursor: pointer;
+  transition: color 0.18s, border-color 0.18s, background 0.18s;
+}
+
+.chip:hover {
+  color: var(--ivory);
+  border-color: #cfa25c88;
+}
+
+.chip[data-on="1"] {
+  color: #2b1a06;
+  background: linear-gradient(135deg, #f3d69a, #cfa25c);
+  border-color: transparent;
+  font-weight: 600;
+}
+
+/* —— 身份标签（行为派生，不是权限） —— */
+.idtag {
+  display: inline-block;
+  margin-left: 8px;
+  padding: 1px 7px;
+  border-radius: 6px;
+  font-size: 11px;
+  font-style: normal;
+  font-weight: 500;
+  letter-spacing: 0.4px;
+  vertical-align: 1px;
+  border: 1px solid #b3884344;
+  color: #b8cbbf;
+  background: #16241d;
+}
+
+.idtag[data-id="creator"] {
+  color: #e5c98a;
+  border-color: #cfa25c66;
+  background: #241d10;
+}
+
+.idtag[data-id="investor"] {
+  color: #9ecfb4;
+  border-color: #4f8c6b66;
+  background: #10201a;
+}
+
+.idtag[data-id="both"] {
+  color: #2b1a06;
+  background: linear-gradient(135deg, #f3d69a, #cfa25c);
+  border-color: transparent;
+}
+
+.idtag[data-id="newcomer"] {
+  color: #8095a0;
+  border-color: #3e505b66;
+  background: #131c22;
+}
+
 /* —— 页脚提示 —— */
 .foot {
   margin-top: 4px;

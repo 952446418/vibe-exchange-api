@@ -962,10 +962,17 @@ def users_page(
     q: str | None = Query(default=None, description="按昵称或 uid 模糊查"),
     source: str | None = Query(default=None, description="sso / local / dev"),
     flagged: bool = Query(default=False, description="只看命中过风控的用户"),
+    identity: str | None = Query(
+        default=None, description="创作者 creator / 投资人 investor / 双身份 both / 旁观 newcomer"
+    ),
     limit: int = Query(default=100, ge=1, le=500),
 ) -> Envelope[UserPage]:
+    """`identity` 是按行为算出来的标签，不是权限：同一个人可以既投稿又投票。"""
     limiter.hit("admin", account_id=admin.accountId, ip_hash=ctx.ipHash)
     keyword = (q or "").strip().lower()
+    want = (identity or "").strip().lower()
+    if want and want not in ("creator", "investor", "both", "newcomer"):
+        raise invalid("identity 只能是 creator / investor / both / newcomer")
     rows = []
     for account in store.list_accounts():
         if account.accountId == "admin":
@@ -978,6 +985,11 @@ def users_page(
         if keyword and keyword not in account.nickname.lower() and keyword not in account.accountId.lower():
             continue
         stats = store.user_stats(account.accountId)
+        has_work = stats.get("worksSubmitted", 0) > 0
+        has_vote = stats["votesCast"] > 0 or stats["investedWorks"] > 0
+        label = "both" if has_work and has_vote else "creator" if has_work else "investor" if has_vote else "newcomer"
+        if want and want != label:
+            continue
         rows.append(
             UserRow(
                 accountId=account.accountId,
@@ -987,6 +999,8 @@ def users_page(
                 balance=account.balance,
                 investedWorks=stats["investedWorks"],
                 votesCast=stats["votesCast"],
+                worksSubmitted=stats.get("worksSubmitted", 0),
+                identity=label,
                 riskFlags=account.riskFlags,
                 deviceId=account.deviceId,
                 createdAt=account.createdAt,

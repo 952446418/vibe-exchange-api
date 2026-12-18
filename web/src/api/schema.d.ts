@@ -900,7 +900,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** 用户列表（含行为聚合，做分析用） */
+        /**
+         * 用户列表（含行为聚合，做分析用）
+         * @description `identity` 是按行为算出来的标签，不是权限：同一个人可以既投稿又投票。
+         */
         get: operations["adminUsers"];
         put?: never;
         post?: never;
@@ -2876,7 +2879,13 @@ export interface components {
             /** Workssubmitted */
             worksSubmitted: number;
         };
-        /** UserRow */
+        /**
+         * UserRow
+         * @description 后台用户行。`identity` 是**按行为派生**的标签，不是账号角色：
+         *
+         *     有作品=创作者、有投票=投资人、两者都有=双身份、都没有=旁观。
+         *     同一个人既能投稿又能投票，所以不做互斥的角色，只做展示与筛选。
+         */
         UserRow: {
             /** Accountid */
             accountId: string;
@@ -2898,6 +2907,17 @@ export interface components {
             investedWorks: number;
             /** Votescast */
             votesCast: number;
+            /**
+             * Workssubmitted
+             * @default 0
+             */
+            worksSubmitted: number;
+            /**
+             * Identity
+             * @default newcomer
+             * @enum {string}
+             */
+            identity: "creator" | "investor" | "both" | "newcomer";
             /** Riskflags */
             riskFlags: string[];
             /** Deviceid */
@@ -7921,6 +7941,8 @@ export interface operations {
                 source?: string | null;
                 /** @description 只看命中过风控的用户 */
                 flagged?: boolean;
+                /** @description 创作者 creator / 投资人 investor / 双身份 both / 旁观 newcomer */
+                identity?: string | null;
                 limit?: number;
             };
             header?: {

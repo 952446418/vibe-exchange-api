@@ -354,6 +354,12 @@ class UserProfile(BaseModel):
 
 
 class UserRow(BaseModel):
+    """后台用户行。`identity` 是**按行为派生**的标签，不是账号角色：
+
+    有作品=创作者、有投票=投资人、两者都有=双身份、都没有=旁观。
+    同一个人既能投稿又能投票，所以不做互斥的角色，只做展示与筛选。
+    """
+
     accountId: str
     nickname: str
     source: Literal["sso", "local", "dev"]
@@ -361,6 +367,8 @@ class UserRow(BaseModel):
     balance: int
     investedWorks: int
     votesCast: int
+    worksSubmitted: int = 0
+    identity: Literal["creator", "investor", "both", "newcomer"] = "newcomer"
     riskFlags: list[str]
     deviceId: str | None = None
     createdAt: str

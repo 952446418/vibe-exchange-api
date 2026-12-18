@@ -610,13 +610,35 @@ type UserRowItem = {
   balance: number;
   investedWorks: number;
   votesCast: number;
+  worksSubmitted: number;
+  identity: "creator" | "investor" | "both" | "newcomer";
   riskFlags: string[];
   deviceId: string | null;
   createdAt: string;
 };
 
+/** 身份是行为派生出来的标签，不锁能力：作者照样能投别人的作品。 */
+const IDENTITY_LABEL: Record<UserRowItem["identity"], string> = {
+  creator: "创作者",
+  investor: "投资人",
+  both: "双身份",
+  newcomer: "旁观",
+};
+
+const IDENTITY_FILTERS: { key: "" | UserRowItem["identity"]; label: string }[] = [
+  { key: "", label: "全部" },
+  { key: "creator", label: "创作者" },
+  { key: "investor", label: "投资人" },
+  { key: "both", label: "双身份" },
+  { key: "newcomer", label: "旁观" },
+];
+
 function Users() {
-  const users = useLoad<{ items: UserRowItem[]; total: number }>("/admin/users?limit=200");
+  const [who, setWho] = useState<"" | UserRowItem["identity"]>("");
+  const users = useLoad<{ items: UserRowItem[]; total: number }>(
+    `/admin/users?limit=200${who ? `&identity=${who}` : ""}`,
+    [who],
+  );
   const [note, setNote] = useState("");
   const [armed, setArmed] = useState<string | null>(null);
   if (users.error) return <Sect error={users.error} onRetry={users.reload} />;
@@ -649,9 +671,22 @@ function Users() {
     <Sect>
       {note && <p className={styles.note}>{note}</p>}
       <p className={styles.hint}>
-        共 {users.data.total} 个账号。冻结只停「继续作恶」的能力，已投的票要不要退，去「可疑投票」单条剔除。
+        共 {users.data.total} 个账号。身份按行为算：投过稿是创作者，投过票是投资人，两边都有就是双身份——标签只用来筛人，不锁能力。
+        冻结只停「继续作恶」的能力，已投的票要不要退，去「可疑投票」单条剔除。
       </p>
-      {!users.data.items.length && <p className={styles.hint}>还没有用户进入活动。</p>}
+      <div className={styles.chips}>
+        {IDENTITY_FILTERS.map((f) => (
+          <button
+            key={f.key || "all"}
+            className={styles.chip}
+            data-on={who === f.key ? "1" : "0"}
+            onClick={() => setWho(f.key)}
+          >
+            {f.label}
+          </button>
+        ))}
+      </div>
+      {!users.data.items.length && <p className={styles.hint}>这个筛选下没有用户。</p>}
       <ul className={styles.list}>
         {users.data.items.map((row) => (
           <li key={row.accountId}>
@@ -659,9 +694,13 @@ function Users() {
               <b>
                 {row.nickname} · {row.balance} 票
                 {row.status === "frozen" && " · 已冻结"}
+                <em className={styles.idtag} data-id={row.identity}>
+                  {IDENTITY_LABEL[row.identity]}
+                </em>
               </b>
               <small>
                 {row.accountId} · {row.source} · 投了 {row.votesCast} 票 / {row.investedWorks} 件
+                {row.worksSubmitted ? ` · 挂牌 ${row.worksSubmitted} 件` : ""}
                 {row.riskFlags.length ? ` · ${row.riskFlags.join(" / ")}` : ""}
               </small>
             </div>
