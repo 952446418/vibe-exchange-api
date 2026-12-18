@@ -294,6 +294,9 @@ def test_autofuse_kill_switch(client, monkeypatch) -> None:
     from app.domain import autofuse
 
     monkeypatch.setenv("VIBE_AUTOFUSE", "0")
+    # 配置带 10 秒进程内缓存：改完 env/后台都要先让缓存失效，否则读到旧值
+    autofuse.invalidate()
     assert autofuse.apply("whatever", store=None) is None
     monkeypatch.setenv("VIBE_AUTOFUSE", "1")
+    autofuse.invalidate()
     assert autofuse.enabled() is True

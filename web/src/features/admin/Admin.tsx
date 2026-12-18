@@ -61,7 +61,8 @@ type Tab =
   | "copy"
   | "audit"
   | "accounts"
-  | "mail";
+  | "mail"
+  | "events";
 const tabs: [Tab, string][] = [
   ["review", "作品审核"],
   ["risk", "可疑投票"],
@@ -74,6 +75,7 @@ const tabs: [Tab, string][] = [
   ["audit", "审计流水"],
   ["accounts", "后台账号"],
   ["mail", "邮件通道"],
+  ["events", "行为事件流"],
 ];
 
 type AdminMe = {
@@ -303,7 +305,7 @@ export function AdminPage() {
           ))}
         </nav>
         {tab === "review" && <Review />}
-        {tab === "risk" && <Risk />}
+        {tab === "risk" && <Risk isOwner={!!isOwner} />}
         {tab === "users" && <Users />}
         {tab === "event" && <EventSwitch />}
         {tab === "awards" && <Awards />}
@@ -313,6 +315,7 @@ export function AdminPage() {
         {tab === "audit" && <Audit />}
         {tab === "accounts" && isOwner && <Accounts selfId={me?.id ?? null} />}
         {tab === "mail" && <MailChannel />}
+        {tab === "events" && <Events />}
         <p className={styles.foot}>
           后台所有写操作都留审计（谁、什么时候、改了什么），可疑投票与封停可恢复；不确定就先去「审计流水」看一眼。
           奖池、结算导出与后台账号只有超级管理员能动。
@@ -605,7 +608,123 @@ type RiskRow = {
   createdAt: string;
 };
 
-function Risk() {
+type Autofuse = {
+  enabled: boolean;
+  windowMinutes: number;
+  minSamples: number;
+  ratio: number;
+  minFlaggedAccounts: number;
+  overridden: boolean;
+  defaults: {
+    enabled: boolean;
+    windowMinutes: number;
+    minSamples: number;
+    ratio: number;
+    minFlaggedAccounts: number;
+  };
+};
+
+/** 自动停牌：开盘后万一被刷票，总开关要能当场拨，阈值只给超管改。 */
+function AutofuseCard({ isOwner }: { isOwner: boolean }) {
+  const cfg = useLoad<Autofuse>("/admin/autofuse");
+  const [note, setNote] = useState("");
+  const [draft, setDraft] = useState<Record<string, string> | null>(null);
+
+  if (cfg.error) return <Sect error={cfg.error} onRetry={cfg.reload} />;
+  if (!cfg.data) return <p className={styles.hint}>加载中…</p>;
+  const data = cfg.data;
+  const form = draft ?? {
+    windowMinutes: String(data.windowMinutes),
+    minSamples: String(data.minSamples),
+    ratio: String(data.ratio),
+    minFlaggedAccounts: String(data.minFlaggedAccounts),
+  };
+
+  async function patch(body: Record<string, unknown>, ok: string) {
+    try {
+      await call("/admin/autofuse", { method: "PATCH", body: JSON.stringify(body) });
+      setNote(ok);
+      setDraft(null);
+      cfg.reload();
+    } catch (e) {
+      setNote(e instanceof Error ? e.message : "操作失败");
+    }
+  }
+
+  return (
+    <div className={styles.card}>
+      {note && <p className={styles.note}>{note}</p>}
+      <p className={styles.hint}>
+        某件作品短时间内的可疑票占比过高就自动停牌，等人工复核。默认「{data.defaults.windowMinutes} 分钟内
+        至少 {data.defaults.minSamples} 票、可疑占比 ≥{Math.round(data.defaults.ratio * 100)}%、
+        涉及 ≥{data.defaults.minFlaggedAccounts} 个账号」。改完 10 秒内生效，不用重启。
+      </p>
+      <div className={styles.row}>
+        <label>
+          <input
+            type="checkbox"
+            checked={data.enabled}
+            onChange={(e) => void patch({ enabled: e.target.checked }, e.target.checked ? "已开启自动停牌" : "已关闭自动停牌（可疑票仍会标记，只是不再自动停）")}
+          />
+          自动停牌{data.enabled ? "已开启" : "已关闭"}
+        </label>
+        {data.overridden && <small>当前有后台覆盖</small>}
+      </div>
+      <div className={styles.grid}>
+        {(
+          [
+            ["windowMinutes", "观察窗口（分钟）", "5–120"],
+            ["minSamples", "窗口内最少票数", "3–100"],
+            ["ratio", "可疑占比阈值", "0.1–0.95"],
+            ["minFlaggedAccounts", "可疑账号数下限", "2–20"],
+          ] as [keyof Autofuse, string, string][]
+        ).map(([key, label, range]) => (
+          <label key={key} className={styles.field}>
+            <span>
+              {label}
+              <small>{range}</small>
+            </span>
+            <input
+              value={form[key as string] ?? ""}
+              disabled={!isOwner}
+              title={isOwner ? undefined : "仅超级管理员可改阈值"}
+              onChange={(e) => setDraft({ ...form, [key as string]: e.target.value })}
+            />
+          </label>
+        ))}
+      </div>
+      {!isOwner && <small>阈值只有超级管理员能改；运营可以拨总开关止血。</small>}
+      <div className={styles.acts}>
+        <button
+          className="btn"
+          disabled={!isOwner || !draft}
+          onClick={() =>
+            void patch(
+              {
+                windowMinutes: Number(form.windowMinutes),
+                minSamples: Number(form.minSamples),
+                ratio: Number(form.ratio),
+                minFlaggedAccounts: Number(form.minFlaggedAccounts),
+              },
+              "阈值已更新",
+            )
+          }
+        >
+          保存阈值
+        </button>
+        <button
+          className="btn alt"
+          disabled={!isOwner || !data.overridden}
+          onClick={() => void patch({ reset: true }, "已恢复默认阈值")}
+        >
+          恢复默认
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function Risk({ isOwner }: { isOwner: boolean }) {
   const risk = useLoad<{ items: RiskRow[]; total: number }>("/admin/risk?limit=200");
   const [note, setNote] = useState("");
   if (risk.error) return <Sect error={risk.error} onRetry={risk.reload} />;
@@ -625,6 +744,7 @@ function Risk() {
   return (
     <Sect>
       {note && <p className={styles.note}>{note}</p>}
+      <AutofuseCard isOwner={isOwner} />
       <p className={styles.hint}>
         命中风控信号的投票（同设备多号、评语雷同、短时高频等）。只标记不自动拦，需要人看。
       </p>
@@ -726,6 +846,19 @@ function Users() {
         共 {users.data.total} 个账号。身份按行为算：投过稿是创作者，投过票是投资人，两边都有就是双身份——标签只用来筛人，不锁能力。
         冻结只停「继续作恶」的能力，已投的票要不要退，去「可疑投票」单条剔除。
       </p>
+      <div className={styles.acts}>
+        <button
+          className="btn alt"
+          onClick={() =>
+            void download(
+              `/admin/users/export${who ? `?identity=${who}` : ""}`,
+              `vibe-2026-users${who ? `-${who}` : ""}.csv`,
+            )
+          }
+        >
+          导出当前筛选（CSV）
+        </button>
+      </div>
       <div className={styles.chips}>
         {IDENTITY_FILTERS.map((f) => (
           <button
@@ -771,6 +904,94 @@ function Users() {
           </li>
         ))}
       </ul>
+    </Sect>
+  );
+}
+
+
+type EventRowItem = {
+  uid: string;
+  type: string;
+  payload: Record<string, unknown> | null;
+  deviceId: string | null;
+  requestId: string | null;
+  createdAt: string;
+};
+
+const EVENT_TYPES = [
+  "user.register",
+  "user.login",
+  "work.submit",
+  "vote.invest",
+  "share.redeem",
+  "admin.decide",
+];
+
+/** 行为事件流：排查「这个人到底干了什么」的原始底座，只读。 */
+function Events() {
+  const [uid, setUid] = useState("");
+  const [type, setType] = useState("");
+  const [limit, setLimit] = useState("100");
+  const [query, setQuery] = useState({ uid: "", type: "", limit: "100" });
+  const events = useLoad<{ items: EventRowItem[]; total: number }>(
+    `/admin/events?limit=${query.limit}${query.uid ? `&uid=${encodeURIComponent(query.uid)}` : ""}${
+      query.type ? `&event_type=${encodeURIComponent(query.type)}` : ""
+    }`,
+    [query],
+  );
+
+  if (events.error) return <Sect error={events.error} onRetry={events.reload} />;
+
+  return (
+    <Sect>
+      <p className={styles.hint}>
+        按人、按类型翻原始事件，排查「这个账号什么时候注册、投了谁、是不是同一台设备」用。
+        只读不改数据；要处置去「可疑投票」剔除或「用户与封停」冻结。
+      </p>
+      <div className={styles.row}>
+        <input placeholder="用户 ID（留空看全部）" value={uid} onChange={(e) => setUid(e.target.value)} />
+        <select value={type} onChange={(e) => setType(e.target.value)}>
+          <option value="">全部类型</option>
+          {EVENT_TYPES.map((item) => (
+            <option key={item} value={item}>
+              {item}
+            </option>
+          ))}
+        </select>
+        <select value={limit} onChange={(e) => setLimit(e.target.value)}>
+          {["50", "100", "200", "500"].map((n) => (
+            <option key={n} value={n}>
+              最近 {n} 条
+            </option>
+          ))}
+        </select>
+        <button className="btn" onClick={() => setQuery({ uid: uid.trim(), type, limit })}>
+          查
+        </button>
+      </div>
+      {!events.data ? (
+        <p className={styles.hint}>加载中…</p>
+      ) : !events.data.items.length ? (
+        <p className={styles.hint}>这个筛选下没有事件。</p>
+      ) : (
+        <ul className={styles.list}>
+          {events.data.items.map((row, index) => (
+            <li key={`${row.requestId ?? row.createdAt}-${index}`}>
+              <div>
+                <b>{row.type}</b>
+                <small>
+                  {row.createdAt.replace("T", " ").slice(0, 19)} · {row.uid}
+                  {row.deviceId ? ` · 设备 ${row.deviceId}` : ""}
+                  {row.requestId ? ` · rid ${row.requestId.slice(0, 8)}` : ""}
+                </small>
+                {row.payload && Object.keys(row.payload).length > 0 && (
+                  <small>{JSON.stringify(row.payload)}</small>
+                )}
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
     </Sect>
   );
 }

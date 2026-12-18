@@ -769,6 +769,27 @@ class EventParamsPatch(BaseModel):
     reset: bool = Field(default=False, description="为 true 时清掉全部覆盖，回落到 env 默认")
 
 
+class AutofuseOut(BaseModel):
+    """异动自动熔断：开关与四个阈值，后台可调，改完 10 秒内生效。"""
+
+    enabled: bool = Field(description="总开关；关掉后仍记录风控信号，只是不再自动停牌")
+    windowMinutes: float = Field(description="观察窗口（分钟）")
+    minSamples: int = Field(description="窗口内至少多少票才判断")
+    ratio: float = Field(description="可疑票占比达到这个比例才停牌")
+    minFlaggedAccounts: int = Field(description="可疑票至少来自多少个不同账号")
+    overridden: bool = Field(description="是否有后台覆盖")
+    defaults: dict[str, object] = Field(description="默认值，便于一键回滚对比")
+
+
+class AutofusePatch(BaseModel):
+    enabled: bool | None = None
+    windowMinutes: float | None = Field(default=None, ge=5, le=120)
+    minSamples: int | None = Field(default=None, ge=3, le=100)
+    ratio: float | None = Field(default=None, ge=0.1, le=0.95)
+    minFlaggedAccounts: int | None = Field(default=None, ge=2, le=20)
+    reset: bool = Field(default=False, description="为 true 时清掉覆盖，回落到默认阈值")
+
+
 class RulesTimelineItem(BaseModel):
     when: str = Field(max_length=40, description="时间范围，如 12.21 – 12.27")
     title: str = Field(max_length=40, description="阶段名")

@@ -24,6 +24,7 @@ os.environ.setdefault("VIBE_SNAPSHOT_ENABLED", "0")
 os.environ.setdefault("VIBE_ADMIN_SECRET", "test-admin-secret")
 
 from app.config import runtime_flags  # noqa: E402
+from app.domain import autofuse as autofuse_domain  # noqa: E402
 from app.domain import awards as awards_domain  # noqa: E402
 from app.domain import limits as limits_domain  # noqa: E402
 from app.domain import params as params_domain  # noqa: E402
@@ -42,6 +43,7 @@ LOCKED = "2026-12-29T10:00:00+08:00"
 @pytest.fixture(autouse=True)
 def clean_state():
     store.reset()
+    autofuse_domain.invalidate()
     window_domain.invalidate()
     params_domain.invalidate()
     awards_domain.invalidate()
@@ -56,6 +58,7 @@ def clean_state():
     yield
     set_clock(None)
     store.reset()
+    autofuse_domain.invalidate()
     window_domain.invalidate()
     params_domain.invalidate()
     awards_domain.invalidate()

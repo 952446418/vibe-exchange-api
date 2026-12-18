@@ -399,6 +399,60 @@
   font-weight: 600;
 }
 
+
+/* —— 风控子卡片：自动停牌开关与阈值 —— */
+.card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 4px 0 18px;
+  padding: 16px;
+  border: 1px solid #b3884333;
+  border-radius: 12px;
+  background: #041f17a6;
+}
+.card small {
+  color: #7e9487;
+  font-size: 12px;
+}
+.grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 10px;
+}
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 13px;
+}
+.field span {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  color: #b8cbbf;
+}
+.field input {
+  flex: none;
+  min-width: 0;
+  padding: 9px 11px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #021711cc;
+  color: var(--ivory);
+  font-size: 14px;
+}
+.field input:focus {
+  outline: none;
+  border-color: #ffda8b80;
+  box-shadow: 0 0 0 3px #ffda8b1f;
+}
+.field input:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
 /* —— 身份标签（行为派生，不是权限） —— */
 .idtag {
   display: inline-block;

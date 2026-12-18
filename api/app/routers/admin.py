@@ -61,6 +61,8 @@ from app.schemas import (
     AdminWorkPage,
     AuditPage,
     AuditRow,
+    AutofuseOut,
+    AutofusePatch,
     BroadcastCopy,
     Envelope,
     EventConfigOut,
@@ -92,6 +94,7 @@ from app.security import password as pwd
 from app.security import tokens
 from app.security.context import CtxDep
 from app.security.ratelimit import limiter
+from app.security.risk import FLAG_LABELS
 from app.services import current_settlement
 from app.store import admin_work, review_row, store
 
@@ -959,25 +962,18 @@ def risk_page(
     )
 
 
-@router.get("/admin/users", response_model=Envelope[UserPage], summary="用户列表（含行为聚合，做分析用）")
-def users_page(
-    admin: AdminDep,
-    ctx: CtxDep,
-    q: str | None = Query(default=None, description="按昵称或 uid 模糊查"),
-    source: str | None = Query(default=None, description="sso / local / dev"),
-    flagged: bool = Query(default=False, description="只看命中过风控的用户"),
-    identity: str | None = Query(
-        default=None, description="创作者 creator / 投资人 investor / 双身份 both / 旁观 newcomer"
-    ),
-    limit: int = Query(default=100, ge=1, le=500),
-) -> Envelope[UserPage]:
-    """`identity` 是按行为算出来的标签，不是权限：同一个人可以既投稿又投票。"""
-    limiter.hit("admin", account_id=admin.accountId, ip_hash=ctx.ipHash)
+def _collect_users(
+    q: str | None,
+    source: str | None,
+    flagged: bool,
+    identity: str | None,
+) -> list[UserRow]:
+    """用户列表与导出共用一份口径：同一套筛选项，别让两个入口给出不同名单。"""
     keyword = (q or "").strip().lower()
     want = (identity or "").strip().lower()
     if want and want not in ("creator", "investor", "both", "newcomer"):
         raise invalid("identity 只能是 creator / investor / both / newcomer")
-    rows = []
+    rows: list[UserRow] = []
     for account in store.list_accounts():
         if account.accountId == "admin":
             # 运营账号不是活动用户，别让它出现在数据分析和人群圈选里
@@ -1012,7 +1008,104 @@ def users_page(
             )
         )
     rows.sort(key=lambda row: (-row.votesCast, row.createdAt))
+    return rows
+
+
+@router.get("/admin/users", response_model=Envelope[UserPage], summary="用户列表（含行为聚合，做分析用）")
+def users_page(
+    admin: AdminDep,
+    ctx: CtxDep,
+    q: str | None = Query(default=None, description="按昵称或 uid 模糊查"),
+    source: str | None = Query(default=None, description="sso / local / dev"),
+    flagged: bool = Query(default=False, description="只看命中过风控的用户"),
+    identity: str | None = Query(
+        default=None, description="创作者 creator / 投资人 investor / 双身份 both / 旁观 newcomer"
+    ),
+    limit: int = Query(default=100, ge=1, le=500),
+) -> Envelope[UserPage]:
+    """`identity` 是按行为算出来的标签，不是权限：同一个人可以既投稿又投票。"""
+    limiter.hit("admin", account_id=admin.accountId, ip_hash=ctx.ipHash)
+    rows = _collect_users(q, source, flagged, identity)
     return Envelope(data=UserPage(items=rows[:limit], total=len(rows)))
+
+
+IDENTITY_LABELS = {
+    "creator": "创作者",
+    "investor": "投资人",
+    "both": "双身份",
+    "newcomer": "旁观",
+}
+
+
+@router.get("/admin/users/export", summary="导出用户名单（CSV，带行为聚合与邮箱）")
+def export_users(
+    admin: AdminDep,
+    ctx: CtxDep,
+    q: str | None = Query(default=None, description="按昵称或 uid 模糊查"),
+    source: str | None = Query(default=None, description="sso / local / dev"),
+    flagged: bool = Query(default=False, description="只看命中过风控的用户"),
+    identity: str | None = Query(default=None, description="creator / investor / both / newcomer"),
+) -> Response:
+    """导出的是「当前筛选结果」，不是全量：筛什么导什么，避免导错人群。
+
+    含邮箱，属于个人信息：导一次记一条审计，谁导的、导了多少都能追。
+    """
+    limiter.hit("admin", account_id=admin.accountId, ip_hash=ctx.ipHash)
+    rows = _collect_users(q, source, flagged, identity)
+    buffer = io.StringIO()
+    writer = csv.writer(buffer)
+    writer.writerow(
+        [
+            "用户ID",
+            "昵称",
+            "邮箱",
+            "来源",
+            "状态",
+            "身份标签",
+            "余额(元)",
+            "投票数",
+            "支持作品数",
+            "投稿数",
+            "风控标记",
+            "设备",
+            "注册时间",
+            "最近活跃",
+        ]
+    )
+    for row in rows:
+        email = store.credentials(row.accountId).get("email") or ""
+        writer.writerow(
+            [
+                row.accountId,
+                row.nickname,
+                email,
+                row.source,
+                "正常" if row.status == "active" else "已冻结",
+                IDENTITY_LABELS.get(row.identity, row.identity),
+                row.balance,
+                row.votesCast,
+                row.investedWorks,
+                row.worksSubmitted,
+                "、".join(FLAG_LABELS.get(flag, flag) for flag in row.riskFlags),
+                row.deviceId or "",
+                row.createdAt,
+                row.lastSeenAt or "",
+            ]
+        )
+    _audit(
+        ctx,
+        admin,
+        action="users.export",
+        detail=f"导出 {len(rows)} 个用户"
+        + (f" / 筛选 {q or '-'} {source or '-'} {identity or '-'} {'风控' if flagged else ''}").strip(),
+    )
+    filename = f"vibe-2026-users-{iso(now())[:10]}.csv"
+    return Response(
+        content="\ufeff" + buffer.getvalue(),
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
 
 
 @router.get("/admin/events", response_model=Envelope[UserEventPage], summary="用户行为事件流（分析底座）")
@@ -1318,6 +1411,72 @@ def patch_params(
     )
     _audit(ctx, admin, action="params.update", detail=summary)
     return Envelope(data=_params_out())
+
+
+# —— 异动自动熔断：开盘后万一被刷票，运营要能把闸门拧松而不是等发版 ——
+
+
+def _autofuse_out() -> AutofuseOut:
+    from app.domain import autofuse as autofuse_domain
+
+    value = autofuse_domain.current()
+    return AutofuseOut(
+        enabled=bool(value["enabled"]),
+        windowMinutes=float(value["windowMinutes"]),
+        minSamples=int(value["minSamples"]),
+        ratio=float(value["ratio"]),
+        minFlaggedAccounts=int(value["minFlaggedAccounts"]),
+        overridden=autofuse_domain.overridden(),
+        defaults=autofuse_domain.DEFAULTS,
+    )
+
+
+@router.get("/admin/autofuse", response_model=Envelope[AutofuseOut], summary="自动停牌开关与阈值")
+def read_autofuse(admin: AdminDep, ctx: CtxDep) -> Envelope[AutofuseOut]:
+    limiter.hit("admin", account_id=admin.accountId, ip_hash=ctx.ipHash)
+    return Envelope(data=_autofuse_out())
+
+
+@router.patch("/admin/autofuse", response_model=Envelope[AutofuseOut], summary="改自动停牌开关 / 阈值")
+def patch_autofuse(
+    payload: AutofusePatch,
+    admin: AdminActorDep,
+    ctx: CtxDep,
+) -> Envelope[AutofuseOut]:
+    """总开关给 ops，阈值只给 owner：把阈值调松等于放刷票进来，不能是值班人能改的。"""
+    from app.domain import autofuse as autofuse_domain
+
+    limiter.hit("admin", account_id="admin", ip_hash=ctx.ipHash)
+    if payload.reset:
+        if not admin.is_owner:
+            raise forbidden("只有超管能恢复默认阈值")
+        autofuse_domain.reset()
+        _audit(ctx, admin, action="autofuse.reset", detail="自动停牌阈值回落默认")
+        return Envelope(data=_autofuse_out())
+
+    changes: dict[str, object] = {}
+    if payload.enabled is not None:
+        changes["enabled"] = payload.enabled
+    thresholds = {
+        "windowMinutes": payload.windowMinutes,
+        "minSamples": payload.minSamples,
+        "ratio": payload.ratio,
+        "minFlaggedAccounts": payload.minFlaggedAccounts,
+    }
+    touched = {name: value for name, value in thresholds.items() if value is not None}
+    if touched and not admin.is_owner:
+        raise forbidden("只有超管能改停牌阈值")
+    changes.update(touched)
+    if not changes:
+        return Envelope(data=_autofuse_out())
+
+    try:
+        autofuse_domain.save_settings(changes)  # type: ignore[arg-type]
+    except ValueError as error:
+        raise invalid(str(error)) from error
+    summary = ", ".join(f"{name}={value}" for name, value in changes.items())
+    _audit(ctx, admin, action="autofuse.update", detail=summary)
+    return Envelope(data=_autofuse_out())
 
 
 # —— 评语研报：≥8 字有效评语导出，结算后直接做《年度投资人评语研报》素材 ——

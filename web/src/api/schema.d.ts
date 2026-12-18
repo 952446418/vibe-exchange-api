@@ -953,6 +953,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/events/{eventId}/admin/users/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 导出用户名单（CSV，带行为聚合与邮箱）
+         * @description 导出的是「当前筛选结果」，不是全量：筛什么导什么，避免导错人群。
+         *
+         *     含邮箱，属于个人信息：导一次记一条审计，谁导的、导了多少都能追。
+         */
+        get: operations["get_export_users"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/events/{eventId}/admin/events": {
         parameters: {
             query?: never;
@@ -1060,6 +1082,27 @@ export interface paths {
         head?: never;
         /** 改发钞参数 / 挂牌截止 */
         patch: operations["setEventParams"];
+        trace?: never;
+    };
+    "/api/v1/events/{eventId}/admin/autofuse": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 自动停牌开关与阈值 */
+        get: operations["get_read_autofuse"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * 改自动停牌开关 / 阈值
+         * @description 总开关给 ops，阈值只给 owner：把阈值调松等于放刷票进来，不能是值班人能改的。
+         */
+        patch: operations["patch_patch_autofuse"];
         trace?: never;
     };
     "/api/v1/events/{eventId}/admin/comments/export": {
@@ -1401,6 +1444,68 @@ export interface components {
             /** Createdat */
             createdAt: string;
         };
+        /**
+         * AutofuseOut
+         * @description 异动自动熔断：开关与四个阈值，后台可调，改完 10 秒内生效。
+         */
+        AutofuseOut: {
+            /**
+             * Enabled
+             * @description 总开关；关掉后仍记录风控信号，只是不再自动停牌
+             */
+            enabled: boolean;
+            /**
+             * Windowminutes
+             * @description 观察窗口（分钟）
+             */
+            windowMinutes: number;
+            /**
+             * Minsamples
+             * @description 窗口内至少多少票才判断
+             */
+            minSamples: number;
+            /**
+             * Ratio
+             * @description 可疑票占比达到这个比例才停牌
+             */
+            ratio: number;
+            /**
+             * Minflaggedaccounts
+             * @description 可疑票至少来自多少个不同账号
+             */
+            minFlaggedAccounts: number;
+            /**
+             * Overridden
+             * @description 是否有后台覆盖
+             */
+            overridden: boolean;
+            /**
+             * Defaults
+             * @description 默认值，便于一键回滚对比
+             */
+            defaults: {
+                [key: string]: unknown;
+            };
+        };
+        /** AutofusePatch */
+        AutofusePatch: {
+            /** Enabled */
+            enabled?: boolean | null;
+            /** Windowminutes */
+            windowMinutes?: number | null;
+            /** Minsamples */
+            minSamples?: number | null;
+            /** Ratio */
+            ratio?: number | null;
+            /** Minflaggedaccounts */
+            minFlaggedAccounts?: number | null;
+            /**
+             * Reset
+             * @description 为 true 时清掉覆盖，回落到默认阈值
+             * @default false
+             */
+            reset: boolean;
+        };
         /** AwardGrantPatch */
         AwardGrantPatch: {
             /** Status */
@@ -1730,6 +1835,12 @@ export interface components {
         /** Envelope[AuditPage] */
         Envelope_AuditPage_: {
             data: components["schemas"]["AuditPage"];
+            /** Requestid */
+            requestId?: string;
+        };
+        /** Envelope[AutofuseOut] */
+        Envelope_AutofuseOut_: {
+            data: components["schemas"]["AutofuseOut"];
             /** Requestid */
             requestId?: string;
         };
@@ -8388,6 +8499,103 @@ export interface operations {
             };
         };
     };
+    get_export_users: {
+        parameters: {
+            query?: {
+                /** @description 按昵称或 uid 模糊查 */
+                q?: string | null;
+                /** @description sso / local / dev */
+                source?: string | null;
+                /** @description 只看命中过风控的用户 */
+                flagged?: boolean;
+                /** @description creator / investor / both / newcomer */
+                identity?: string | null;
+            };
+            header?: {
+                "X-Device-Id"?: string | null;
+            };
+            path: {
+                /** @description 活动 id，vibe-2026 */
+                eventId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description 参数或业务规则不通过 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 未登录或登录态失效 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 无权限 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 资源不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 状态冲突（重复投票、锁仓、已收盘等） */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 参数结构不合法（已统一包装，不使用默认 422） */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 操作过于频繁，按 Retry-After 退避 */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     adminEvents: {
         parameters: {
             query?: {
@@ -9227,6 +9435,186 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Envelope_EventParamsOut_"];
+                };
+            };
+            /** @description 参数或业务规则不通过 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 未登录或登录态失效 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 无权限 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 资源不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 状态冲突（重复投票、锁仓、已收盘等） */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 参数结构不合法（已统一包装，不使用默认 422） */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 操作过于频繁，按 Retry-After 退避 */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    get_read_autofuse: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Device-Id"?: string | null;
+            };
+            path: {
+                /** @description 活动 id，vibe-2026 */
+                eventId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Envelope_AutofuseOut_"];
+                };
+            };
+            /** @description 参数或业务规则不通过 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 未登录或登录态失效 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 无权限 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 资源不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 状态冲突（重复投票、锁仓、已收盘等） */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 参数结构不合法（已统一包装，不使用默认 422） */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 操作过于频繁，按 Retry-After 退避 */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    patch_patch_autofuse: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Device-Id"?: string | null;
+            };
+            path: {
+                /** @description 活动 id，vibe-2026 */
+                eventId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AutofusePatch"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Envelope_AutofuseOut_"];
                 };
             };
             /** @description 参数或业务规则不通过 */
