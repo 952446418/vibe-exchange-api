@@ -2104,6 +2104,7 @@ type RulesCopyData = {
   timeline: { when: string; title: string; detail: string }[];
   voting: { key: string; value: string }[];
   fairPlay: { key: string; value: string }[];
+  tokendance: { key: string; value: string }[];
   settlement: string[];
   privacy: string[];
   overridden: boolean;
@@ -2186,6 +2187,7 @@ function CopyAndLimits() {
                 timeline: form.timeline,
                 voting: form.voting,
                 fairPlay: form.fairPlay,
+                tokendance: form.tokendance,
                 settlement: form.settlement,
                 privacy: form.privacy,
               },
@@ -2323,6 +2325,7 @@ function CopyAndLimits() {
           [
             ["投票规则", "voting"],
             ["防刷与判罚标准", "fairPlay"],
+            ["观猹专项奖", "tokendance"],
           ] as const
         ).map(([label, key]) => (
           <div className={styles.block} key={key}>

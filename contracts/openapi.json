@@ -14753,6 +14753,14 @@
             "title": "Fairplay",
             "description": "防刷与判罚标准条目"
           },
+          "tokendance": {
+            "items": {
+              "$ref": "#/components/schemas/RulesPair"
+            },
+            "type": "array",
+            "title": "Tokendance",
+            "description": "观猹专项奖说明条目"
+          },
           "settlement": {
             "items": {
               "type": "string"
@@ -14788,6 +14796,7 @@
           "timeline",
           "voting",
           "fairPlay",
+          "tokendance",
           "settlement",
           "privacy",
           "overridden",
@@ -14863,6 +14872,20 @@
               }
             ],
             "title": "Fairplay"
+          },
+          "tokendance": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/RulesPair"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tokendance"
           },
           "settlement": {
             "anyOf": [

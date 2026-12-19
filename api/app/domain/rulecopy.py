@@ -62,6 +62,15 @@ DEFAULTS: dict[str, object] = {
         {"key": "人工复核", "value": "运营逐条判定：有效保留、无效剔除并把本金退回投票人"},
         {"key": "分享防刷", "value": "分享凭证一次一用、当天累计上限，同一账号重复领不了"},
     ],
+    "tokendance": [
+        {"key": "参评方式", "value": "作品完成 TokenPay 接入后，报名时提交作品 App URL 与指定模型；主办方按该地址归集的真实调用核对成绩"},
+        {"key": "接入可选", "value": "接入 TokenPay、参评观猹专项奖都是可选的；不参评不影响作品进主赛道，也不影响 Vibe 王与投资人奖"},
+        {"key": "模型写死", "value": "作品用哪个模型由创作者决定并写进代码，玩家不能切换；所有人面对同一模型，成绩才有可比性"},
+        {"key": "与票无关", "value": "算力体验是另一套系统：Token 消耗不折算成百元大钞，也不影响主赛道的票数与排名"},
+        {"key": "地址唯一", "value": "一个 App URL 只能登记一件作品，登记后不可更换——观猹按完整地址统计调用，换地址历史数据不会迁移"},
+        {"key": "统计口径", "value": "评奖看有效调用次数还是消耗金额，以主办方与观猹确认后的公示为准"},
+        {"key": "自测消耗", "value": "创作者自己调试产生的消耗是否计入成绩，以双方确认后的公示为准"},
+    ],
     "settlement": [
         "活动中不公开具体票数、金额与热度；12.28–12.30 隐藏排名，12.31 统一揭晓。",
         "创作者奖金池占总池 70%，Top 1–5 权重 25 / 15 / 12 / 10 / 8。",
@@ -131,10 +140,11 @@ def _clean(data: object) -> dict[str, object] | None:
 
     voting = pairs("voting")
     fair_play = pairs("fairPlay")
+    tokendance = pairs("tokendance")
     settle = sentences("settlement")
     privacy = sentences("privacy")
     line = timeline()
-    if not (voting and fair_play and settle and privacy and line):
+    if not (voting and fair_play and tokendance and settle and privacy and line):
         return None
 
     return {
@@ -143,6 +153,7 @@ def _clean(data: object) -> dict[str, object] | None:
         "timeline": line,
         "voting": voting,
         "fairPlay": fair_play,
+        "tokendance": tokendance,
         "settlement": settle,
         "privacy": privacy,
     }

@@ -837,6 +837,7 @@ class RulesCopy(BaseModel):
     timeline: list[RulesTimelineItem] = Field(description="时间线，按展示顺序")
     voting: list[RulesPair] = Field(description="投票规则条目")
     fairPlay: list[RulesPair] = Field(description="防刷与判罚标准条目")
+    tokendance: list[RulesPair] = Field(description="观猹专项奖说明条目")
     settlement: list[str] = Field(description="榜单与结算，一条一句")
     privacy: list[str] = Field(description="隐私与数据，一条一句")
     overridden: bool = Field(description="是否有后台覆盖")
@@ -851,6 +852,7 @@ class RulesCopyPatch(BaseModel):
     timeline: list[RulesTimelineItem] | None = None
     voting: list[RulesPair] | None = None
     fairPlay: list[RulesPair] | None = None
+    tokendance: list[RulesPair] | None = None
     settlement: list[str] | None = None
     privacy: list[str] | None = None
     reset: bool = Field(default=False, description="为 true 时清掉覆盖，回落到默认文案")

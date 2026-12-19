@@ -27,6 +27,7 @@ def to_schema(copy: dict[str, object]) -> RulesCopy:
         timeline=[RulesTimelineItem(**row) for row in copy["timeline"]],  # type: ignore[arg-type]
         voting=[RulesPair(**row) for row in copy["voting"]],  # type: ignore[arg-type]
         fairPlay=[RulesPair(**row) for row in copy["fairPlay"]],  # type: ignore[arg-type]
+        tokendance=[RulesPair(**row) for row in copy["tokendance"]],  # type: ignore[arg-type]
         settlement=[str(row) for row in copy["settlement"]],  # type: ignore[union-attr]
         privacy=[str(row) for row in copy["privacy"]],  # type: ignore[union-attr]
         overridden=rulecopy.overridden(),

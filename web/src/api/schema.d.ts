@@ -2947,6 +2947,11 @@ export interface components {
              */
             fairPlay: components["schemas"]["RulesPair"][];
             /**
+             * Tokendance
+             * @description 观猹专项奖说明条目
+             */
+            tokendance: components["schemas"]["RulesPair"][];
+            /**
              * Settlement
              * @description 榜单与结算，一条一句
              */
@@ -2984,6 +2989,8 @@ export interface components {
             voting?: components["schemas"]["RulesPair"][] | null;
             /** Fairplay */
             fairPlay?: components["schemas"]["RulesPair"][] | null;
+            /** Tokendance */
+            tokendance?: components["schemas"]["RulesPair"][] | null;
             /** Settlement */
             settlement?: string[] | null;
             /** Privacy */

@@ -44,6 +44,16 @@ const FAIR_PLAY: [string, string][] = [
   ["分享防刷", "分享凭证一次一用、当天累计上限，同一账号重复领不了"],
 ];
 
+const TOKENDANCE: [string, string][] = [
+  ["参评方式", "作品完成 TokenPay 接入后，报名时提交作品 App URL 与指定模型；主办方按该地址归集的真实调用核对成绩"],
+  ["接入可选", "接入 TokenPay、参评观猹专项奖都是可选的；不参评不影响作品进主赛道，也不影响 Vibe 王与投资人奖"],
+  ["模型写死", "作品用哪个模型由创作者决定并写进代码，玩家不能切换；所有人面对同一模型，成绩才有可比性"],
+  ["与票无关", "算力体验是另一套系统：Token 消耗不折算成百元大钞，也不影响主赛道的票数与排名"],
+  ["地址唯一", "一个 App URL 只能登记一件作品，登记后不可更换——观猹按完整地址统计调用，换地址历史数据不会迁移"],
+  ["统计口径", "评奖看有效调用次数还是消耗金额，以主办方与观猹确认后的公示为准"],
+  ["自测消耗", "创作者自己调试产生的消耗是否计入成绩，以双方确认后的公示为准"],
+];
+
 const LEAD =
   "一句话：拿百元大钞投你看好的 AI 作品，收盘按有效票数结算奖金；算力体验（TokenPay）是另一套系统，不折算成票。";
 const NOTE =
@@ -83,6 +93,9 @@ export function RulesPage() {
   const fairPlay: [string, string][] = live
     ? live.fairPlay.map((row) => [row.key, row.value])
     : FAIR_PLAY;
+  const tokendance: [string, string][] = live
+    ? live.tokendance.map((row) => [row.key, row.value])
+    : TOKENDANCE;
   const lead = live?.lead ?? LEAD;
   const note = live?.note ?? NOTE;
   const settlement = live?.settlement ?? SETTLEMENT;
@@ -122,6 +135,16 @@ export function RulesPage() {
           <p className={styles.note}>{note}</p>
           <dl className={styles.list}>
             {fairPlay.map(([key, value]) => (
+              <div key={key}>
+                <dt>{key}</dt>
+                <dd>{value}</dd>
+              </div>
+            ))}
+          </dl>
+
+          <h2>观猹专项奖（TokenPay）</h2>
+          <dl className={styles.list}>
+            {tokendance.map(([key, value]) => (
               <div key={key}>
                 <dt>{key}</dt>
                 <dd>{value}</dd>
