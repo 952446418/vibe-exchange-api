@@ -16,6 +16,9 @@ type Draft = {
     category: string;
     otherCategory: string;
     tokenPay: boolean;
+    tokendanceTrack: boolean;
+    appUrl: string;
+    modelSlug: string;
   };
   cover: Upload;
   video: Upload;
@@ -72,6 +75,9 @@ export function SubmitPanel() {
       category: "",
       otherCategory: "",
       tokenPay: false,
+      tokendanceTrack: false,
+      appUrl: "",
+      modelSlug: "",
     },
   );
   const [cover, setCover] = useState<Upload>(draft?.cover ?? null);
@@ -102,13 +108,21 @@ export function SubmitPanel() {
   const category =
     fields.category === "其他" ? fields.otherCategory.trim() : fields.category;
   const tokenPay = fields.category !== "视频" && fields.tokenPay;
+  // 观猹赛道：视频类没有可调用的 AI 交互，后端也会拒；前端直接不给选
+  const canTrack = fields.category !== "视频";
+  const track = canTrack && fields.tokendanceTrack;
+  const appUrl = fields.appUrl.trim();
+  const modelSlug = fields.modelSlug.trim();
+  const appUrlReady = /^https?:\/\/[^\s]+$/.test(appUrl) && !appUrl.includes("#");
+  const trackReady = !track || (appUrlReady && modelSlug.length > 0);
   const valid =
     fields.title.trim().length >= 2 &&
     pitchLength >= 8 &&
     categories.includes(fields.category) &&
     (fields.category !== "其他" || fields.otherCategory.trim().length >= 2) &&
     coverReady &&
-    demoReady;
+    demoReady &&
+    trackReady;
 
   const previewWork: Work = {
     workId: "preview",
@@ -123,6 +137,8 @@ export function SubmitPanel() {
     demoUrl: demoLink,
     videoUrl: video?.url ?? null,
     tokenPay,
+    tokendanceTrack: track,
+    modelSlug: track ? modelSlug : null,
     avatarUrl: null,
   };
 
@@ -175,6 +191,9 @@ export function SubmitPanel() {
         demoUrl: demoLink.trim(),
         videoUrl: video?.url ?? null,
         tokenPay,
+        tokendanceTrack: track,
+        appUrl: track ? appUrl : null,
+        modelSlug: track ? modelSlug : null,
       }),
   });
 
@@ -399,39 +418,73 @@ export function SubmitPanel() {
           />
         </div>
 
-        <label className={styles.section}>
-          <span className={styles.step}>5 · TokenPay（可选）</span>
-          {fields.category === "视频" ? (
-            <p>视频类作品无需接入 TokenPay。</p>
+        <div className={styles.section}>
+          <span className={styles.step}>
+            5 · 观猹专项奖（可选）
+            <i>{track ? (trackReady ? "✓ 参评信息就绪" : "还差地址或模型") : "不参评"}</i>
+          </span>
+          {canTrack ? (
+            <span>
+              <input
+                type="checkbox"
+                checked={track}
+                onChange={(e) => set({ tokendanceTrack: e.target.checked })}
+              />
+              这件作品参加观猹专项奖
+            </span>
           ) : (
+            <p>视频类作品不参评观猹专项奖：评奖看的是真实调用量，需要有能玩的 AI 交互。</p>
+          )}
+          {track && (
             <>
-              <span>
-                <input
-                  type="checkbox"
-                  checked={tokenPay}
-                  onChange={(e) => set({ tokenPay: e.target.checked })}
-                />
-                我的作品已接入 TokenPay
-              </span>
+              <input
+                type="url"
+                required
+                value={fields.appUrl}
+                onChange={(e) => set({ appUrl: e.target.value })}
+                placeholder="作品在线地址，逐字和作品里 X-App-URL 保持一致（https://…）"
+              />
+              {fields.appUrl.trim() && !appUrlReady && (
+                <p>要写完整地址（http:// 或 https:// 开头），且不要带 # 号——观猹按完整地址统计调用，少一段就对不上。</p>
+              )}
+              <input
+                required
+                maxLength={64}
+                value={fields.modelSlug}
+                onChange={(e) => set({ modelSlug: e.target.value })}
+                placeholder="作品用的模型，例如 deepseek-v3.2 / glm-4.6"
+              />
               <details>
-                <summary>查看接入说明与可复制提示词</summary>
-                <p>
-                  TokenPay 的用户密钥传递方式仍待平台确认。请勿把密钥拼进作品链接或前端公开变量。
-                </p>
+                <summary>接入 TokenPay 要做什么（含可复制提示词）</summary>
+                <ol>
+                  <li>作品里走 PKCE 授权拿用户 Key（Dance 授权页 → 换 Key），Key 只放服务端，不进前端变量、URL、localStorage 或日志。</li>
+                  <li>每次调模型都带上 <code>X-App-URL</code>，值就是上面填的这个地址，一个字都不要改。</li>
+                  <li>地址登记后不能改：观猹按完整地址归集调用，改地址历史数据不会迁移过来。</li>
+                </ol>
                 <button
                   type="button"
                   onClick={() =>
                     void navigator.clipboard?.writeText(
-                      "请为这个作品接入 TokenPay。密钥只保存在安全的服务端环境变量中，不放在 URL、页面脚本或公开日志里。",
+                      `请给这个作品接入 TokenPay（观猹）：用 PKCE 授权（https://tokendance.space/auth?callback_url=<我方回调>&code_challenge=<S256>&code_challenge_method=S256&app_url=${appUrl || "<作品地址>"}），拿到 code 后到 POST https://tokendance.space/portal/api/v1/auth/keys 用 code + code_verifier 换 Key；Key 只存服务端环境变量，绝不写进前端、URL、localStorage 或日志。调用走 https://tokendance.space/gateway/v1（OpenAI 兼容），每次请求带 Authorization: Bearer <key> 和 X-App-URL: ${appUrl || "<作品地址>"}。作品地址已登记，不要改动。`,
                     )
                   }
                 >
-                  复制安全接入提示词
+                  复制接入提示词
                 </button>
               </details>
             </>
           )}
-        </label>
+          {canTrack && (
+            <span>
+              <input
+                type="checkbox"
+                checked={tokenPay}
+                onChange={(e) => set({ tokenPay: e.target.checked })}
+              />
+              我的作品已接入 TokenPay（自检）
+            </span>
+          )}
+        </div>
 
         {submit.isError && (
           <p role="alert">提交未成功：{submit.error.message}</p>

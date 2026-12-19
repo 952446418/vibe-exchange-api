@@ -35,6 +35,10 @@ export type CreateWorkInput = {
   demoUrl: string;
   videoUrl?: string | null;
   tokenPay: boolean;
+  /** 观猹专项奖：参评才带这两个字段，appUrl 登记后不可改 */
+  tokendanceTrack: boolean;
+  appUrl?: string | null;
+  modelSlug?: string | null;
 };
 export type Filters = Pick<
   NonNullable<operations["listWorks"]["parameters"]["query"]>,
