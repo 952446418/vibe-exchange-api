@@ -35,10 +35,13 @@ from app.db.tables import (
     InvestmentRow,
     LedgerRow,
     RankSnapshotRow,
+    RedemptionCodeRow,
     ReviewRow,
     SettingRow,
     ShareClaimRow,
     ShareIntentRow,
+    TokendanceKeyRow,
+    TokendanceUsageRow,
     UserEventRow,
     UserIdentityRow,
     UserRow,
@@ -54,9 +57,12 @@ from app.models import (
     FeedRecord,
     LedgerRecord,
     InvestmentRecord,
+    RedemptionCodeRecord,
     ReviewRecord,
     ShareClaimRecord,
     ShareIntentRecord,
+    TokendanceKeyRecord,
+    TokendanceUsageRecord,
     UserEventRecord,
     UserIdentityRecord,
     WorkRecord,
@@ -129,6 +135,13 @@ class SqlStore:
             # 会让消耗统计串到一起。只对参评作品（非空）生效。
             "CREATE UNIQUE INDEX IF NOT EXISTS ux_works_app_url ON event_works (app_url)"
             " WHERE app_url IS NOT NULL",
+            # 观猹账号唯一：同一个人换设备重新授权会拿到新 Key，但 user_id 不变，
+            # 用它兜住「一人多号领两次钱」。只对已探测到 user_id 的绑定生效。
+            "CREATE UNIQUE INDEX IF NOT EXISTS ux_tokendance_keys_user"
+            " ON event_tokendance_keys (user_id) WHERE user_id IS NOT NULL",
+            # 发码时按 (状态, 入库顺序) 取最老的一枚，走索引
+            "CREATE INDEX IF NOT EXISTS ix_redemption_codes_status"
+            " ON event_redemption_codes (status, created_at)",
         ]
         wanted: dict[str, dict[str, str]] = {
             "event_users": {
@@ -1963,3 +1976,281 @@ class SqlStore:
                 }
                 for row in rows
             ]
+
+    # —— 观猹（TokenDance）：绑定 / 码池 / 用量快照 ——
+
+    @staticmethod
+    def _td_key(row: TokendanceKeyRow) -> TokendanceKeyRecord:
+        return TokendanceKeyRecord(
+            accountId=row.account_id,
+            keyEnc=row.key_enc,
+            keyName=row.key_name,
+            userId=row.user_id,
+            expiresAt=row.expires_at,
+            status="active" if row.status == "active" else "invalid",
+            balance=row.balance,
+            credits=row.credits,
+            creditsUsed=row.credits_used,
+            checkedAt=row.checked_at,
+            createdAt=row.created_at,
+            updatedAt=row.updated_at,
+        )
+
+    def tokendance_key(self, account_id: str) -> TokendanceKeyRecord | None:
+        with db_session() as s:
+            row = s.get(TokendanceKeyRow, account_id)
+            return None if row is None else self._td_key(row)
+
+    def tokendance_key_by_user(self, user_id: str) -> TokendanceKeyRecord | None:
+        if not user_id:
+            return None
+        with db_session() as s:
+            row = s.scalars(
+                select(TokendanceKeyRow).where(TokendanceKeyRow.user_id == user_id)
+            ).first()
+            return None if row is None else self._td_key(row)
+
+    def put_tokendance_key(self, record: TokendanceKeyRecord) -> None:
+        """按 account_id upsert；`user_id` 撞唯一索引说明这个观猹账户已被别人绑走。"""
+        with db_session() as s:
+            row = s.get(TokendanceKeyRow, record.accountId)
+            if row is None:
+                row = TokendanceKeyRow(
+                    account_id=record.accountId,
+                    created_at=record.createdAt,
+                    updated_at=record.updatedAt,
+                )
+                s.add(row)
+            row.key_enc = record.keyEnc
+            row.key_name = record.keyName
+            row.user_id = record.userId
+            row.expires_at = record.expiresAt
+            row.status = record.status
+            row.balance = record.balance
+            row.credits = record.credits
+            row.credits_used = record.creditsUsed
+            row.checked_at = record.checkedAt
+            row.updated_at = record.updatedAt
+            try:
+                s.flush()
+            except IntegrityError as exc:
+                raise conflict("这个观猹账号已经绑定过别的活动账号，请用原账号登录") from exc
+
+    def touch_tokendance_balance(
+        self,
+        account_id: str,
+        *,
+        balance: int,
+        credits: int,
+        credits_used: int,
+        checked_at: str,
+        status: str = "active",
+    ) -> None:
+        with db_session() as s:
+            row = s.get(TokendanceKeyRow, account_id)
+            if row is None:
+                return
+            row.balance = balance
+            row.credits = credits
+            row.credits_used = credits_used
+            row.checked_at = checked_at
+            row.status = status
+            row.updated_at = checked_at
+
+    def drop_tokendance_key(self, account_id: str) -> None:
+        with db_session() as s:
+            row = s.get(TokendanceKeyRow, account_id)
+            if row is not None:
+                s.delete(row)
+
+    def list_tokendance_keys(self, limit: int = 500) -> list[TokendanceKeyRecord]:
+        with db_session() as s:
+            rows = s.scalars(
+                select(TokendanceKeyRow)
+                .order_by(TokendanceKeyRow.created_at.desc())
+                .limit(limit)
+            ).all()
+            return [self._td_key(row) for row in rows]
+
+    @staticmethod
+    def _code(row: RedemptionCodeRow) -> RedemptionCodeRecord:
+        return RedemptionCodeRecord(
+            code=row.code,
+            faceValue=row.face_value,
+            batch=row.batch,
+            status=row.status,  # type: ignore[arg-type]
+            accountId=row.account_id,
+            credits=row.credits,
+            note=row.note,
+            createdAt=row.created_at,
+            claimedAt=row.claimed_at,
+            redeemedAt=row.redeemed_at,
+        )
+
+    def import_redemption_codes(
+        self, rows: list[tuple[str, int, str]]
+    ) -> dict[str, int]:
+        """批量入库 `(code, 面额, 批次)`；已存在的码跳过，返回统计。"""
+        stamp = _now()
+        added = duplicate = 0
+        with db_session() as s:
+            for code, face_value, batch in rows:
+                if s.get(RedemptionCodeRow, code) is not None:
+                    duplicate += 1
+                    continue
+                s.add(
+                    RedemptionCodeRow(
+                        code=code,
+                        face_value=face_value,
+                        batch=batch,
+                        status="unused",
+                        created_at=stamp,
+                    )
+                )
+                added += 1
+        return {"added": added, "duplicate": duplicate, "received": len(rows)}
+
+    def claim_redemption_code(
+        self,
+        account_id: str,
+        *,
+        batch: str | None = None,
+        face_value: int | None = None,
+    ) -> RedemptionCodeRecord | None:
+        """取一枚未用的码并原子置为 claimed。
+
+        并发下靠 `UPDATE ... WHERE status='unused'` 的 rowcount 判定谁抢到；
+        抢不到就重选一枚，最多四轮（活动规模下几乎不会走到第二轮）。
+        """
+        stamp = _now()
+        for _ in range(4):
+            with db_session() as s:
+                query = select(RedemptionCodeRow.code).where(
+                    RedemptionCodeRow.status == "unused"
+                )
+                if batch:
+                    query = query.where(RedemptionCodeRow.batch == batch)
+                if face_value:
+                    query = query.where(RedemptionCodeRow.face_value == face_value)
+                code = s.scalars(query.order_by(RedemptionCodeRow.created_at).limit(1)).first()
+                if not code:
+                    return None
+                result = s.execute(
+                    update(RedemptionCodeRow)
+                    .where(
+                        RedemptionCodeRow.code == code,
+                        RedemptionCodeRow.status == "unused",
+                    )
+                    .values(status="claimed", account_id=account_id, claimed_at=stamp)
+                )
+                if result.rowcount == 1:
+                    row = s.get(RedemptionCodeRow, code)
+                    return None if row is None else self._code(row)
+        return None
+
+    def mark_redemption_code(
+        self,
+        code: str,
+        status: str,
+        *,
+        credits: int | None = None,
+        note: str | None = None,
+    ) -> None:
+        stamp = _now()
+        with db_session() as s:
+            row = s.get(RedemptionCodeRow, code)
+            if row is None:
+                return
+            row.status = status
+            if credits is not None:
+                row.credits = credits
+            if note is not None:
+                row.note = note[:200]
+            if status == "redeemed":
+                row.redeemed_at = stamp
+
+    def code_of_account(self, account_id: str) -> RedemptionCodeRecord | None:
+        with db_session() as s:
+            row = s.scalars(
+                select(RedemptionCodeRow)
+                .where(
+                    RedemptionCodeRow.account_id == account_id,
+                    RedemptionCodeRow.status.in_(("claimed", "redeemed", "pending")),
+                )
+                .order_by(RedemptionCodeRow.created_at.desc())
+            ).first()
+            return None if row is None else self._code(row)
+
+    def redemption_stats(self) -> dict[str, int]:
+        with db_session() as s:
+            rows = s.execute(
+                select(RedemptionCodeRow.status, func.count())
+                .group_by(RedemptionCodeRow.status)
+            ).all()
+            stats = {str(status): int(count) for status, count in rows}
+        for status in ("unused", "claimed", "redeemed", "invalid", "pending"):
+            stats.setdefault(status, 0)
+        return stats
+
+    def list_redemption_codes(
+        self, *, status: str | None = None, limit: int = 200
+    ) -> list[RedemptionCodeRecord]:
+        with db_session() as s:
+            query = select(RedemptionCodeRow)
+            if status:
+                query = query.where(RedemptionCodeRow.status == status)
+            rows = s.scalars(query.order_by(RedemptionCodeRow.created_at.desc()).limit(limit)).all()
+            return [self._code(row) for row in rows]
+
+    @staticmethod
+    def _usage(row: TokendanceUsageRow) -> TokendanceUsageRecord:
+        return TokendanceUsageRecord(
+            accountId=row.account_id,
+            windowKey=row.window_key,
+            calls=row.calls,
+            cost=row.cost,
+            models=dict(row.models_json or {}),
+            appUrls=dict(row.app_urls_json or {}),
+            lastCallAt=row.last_call_at,
+            refreshedAt=row.refreshed_at,
+        )
+
+    def put_tokendance_usage(self, record: TokendanceUsageRecord) -> None:
+        with db_session() as s:
+            key = {"account_id": record.accountId, "window_key": record.windowKey}
+            row = s.get(TokendanceUsageRow, key)
+            if row is None:
+                row = TokendanceUsageRow(
+                    account_id=record.accountId,
+                    window_key=record.windowKey,
+                    refreshed_at=record.refreshedAt,
+                )
+                s.add(row)
+            row.calls = record.calls
+            row.cost = record.cost
+            row.models_json = record.models
+            row.app_urls_json = record.appUrls
+            row.last_call_at = record.lastCallAt
+            row.refreshed_at = record.refreshedAt
+
+    def tokendance_usage(
+        self, account_id: str, window_key: str = "7d"
+    ) -> TokendanceUsageRecord | None:
+        with db_session() as s:
+            row = s.get(
+                TokendanceUsageRow,
+                {"account_id": account_id, "window_key": window_key},
+            )
+            return None if row is None else self._usage(row)
+
+    def list_tokendance_usage(
+        self, window_key: str = "7d", limit: int = 500
+    ) -> list[TokendanceUsageRecord]:
+        with db_session() as s:
+            rows = s.scalars(
+                select(TokendanceUsageRow)
+                .where(TokendanceUsageRow.window_key == window_key)
+                .order_by(TokendanceUsageRow.cost.desc())
+                .limit(limit)
+            ).all()
+            return [self._usage(row) for row in rows]

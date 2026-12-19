@@ -206,3 +206,48 @@ class AwardGrantRecord(BaseModel):
     createdBy: str | None = None
     createdAt: str
     updatedAt: str
+
+
+class TokendanceKeyRecord(BaseModel):
+    """活动账号绑定的观猹 Key。
+
+    注意 `keyEnc` 是密文，只在 service 层解密后直接传给客户端；**不要放进任何
+    返回给前端的 schema**。
+    """
+
+    accountId: str
+    keyEnc: str
+    keyName: str | None = None
+    userId: str | None = None
+    expiresAt: str | None = None
+    status: Literal["active", "invalid"] = "active"
+    balance: int | None = None
+    credits: int | None = None
+    creditsUsed: int | None = None
+    checkedAt: str | None = None
+    createdAt: str
+    updatedAt: str
+
+
+class RedemptionCodeRecord(BaseModel):
+    code: str
+    faceValue: int = 58
+    batch: str = "default"
+    status: Literal["unused", "claimed", "redeemed", "invalid", "pending"] = "unused"
+    accountId: str | None = None
+    credits: int | None = None
+    note: str | None = None
+    createdAt: str
+    claimedAt: str | None = None
+    redeemedAt: str | None = None
+
+
+class TokendanceUsageRecord(BaseModel):
+    accountId: str
+    windowKey: str = "7d"
+    calls: int = 0
+    cost: int = 0
+    models: dict[str, dict[str, int]] = {}
+    appUrls: dict[str, dict[str, int]] = {}
+    lastCallAt: str | None = None
+    refreshedAt: str

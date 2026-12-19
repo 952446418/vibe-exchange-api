@@ -9,6 +9,7 @@ from app.routers import (
     reviews,
     rewards,
     rulespage,
+    tokendance,
     uploads,
     votes,
     works,
@@ -22,6 +23,7 @@ all_routers: list[APIRouter] = [
     reviews.router,
     rewards.router,
     rulespage.router,
+    tokendance.router,
     admin.router,
     uploads.router,
 ]

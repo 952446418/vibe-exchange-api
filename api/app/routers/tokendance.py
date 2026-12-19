@@ -1,0 +1,518 @@
+"""观猹（TokenDance）：绑定 Key、个人中心状态、领 ¥58。
+
+设计要点，改之前先读：
+
+1. **Key 只存密文**。进出这个模块的明文只在内存里活几毫秒，任何响应、日志、审计
+   detail 里都不许出现；要提及时用 `secretbox.mask()`。
+2. **绑定不需要 Key 字段回传**。PKCE 的 `code_verifier` 由服务端生成，加密进 `state`
+   给前端带一圈再带回来 —— 无状态、跨 worker 可用、600 秒过期。
+3. **回调可能收不到**（线上是 http + hash 路由，官方要求 HTTPS）。所以同时提供
+   `POST /bind`：用户在授权页复制授权码粘回来，走同一套 `_bind()`。
+4. **领钱不重试**。兑换码是一次性的，超时/5xx 一律落 `pending` 待人工对账，
+   绝不自动重发，宁可慢也不能一码两用。
+"""
+
+from __future__ import annotations
+
+import json
+import time
+import uuid
+from datetime import timedelta
+from typing import Any
+
+from fastapi import APIRouter, Depends, Query
+from fastapi.responses import RedirectResponse
+
+from app.deps import API_PREFIX, ERROR_RESPONSES, AccountDep, require_event
+from app.domain import tokendance as td
+from app.domain.clock import iso, now
+from app.errors import ApiError, conflict, forbidden, invalid
+from app.models import (
+    AuditRecord,
+    RedemptionCodeRecord,
+    TokendanceKeyRecord,
+    TokendanceUsageRecord,
+)
+from app.schemas import (
+    Envelope,
+    TokendanceAuthOut,
+    TokendanceBindIn,
+    TokendanceClaimResult,
+    TokendanceClaimState,
+    TokendanceKeyView,
+    TokendanceStatus,
+    TokendanceUsageView,
+)
+from app.security import secretbox
+from app.store import store
+
+router = APIRouter(
+    prefix=API_PREFIX,
+    tags=["观猹"],
+    dependencies=[Depends(require_event)],
+    responses=ERROR_RESPONSES,
+)
+
+# 授权上下文有效期：与官方「授权码 10 分钟有效」对齐
+STATE_TTL = 600
+# 余额/用量快照的容忍时间：页面刷新别把观猹接口打成 DDoS（同用户限 1 次/秒）
+SNAPSHOT_TTL = 60
+USAGE_WINDOW = "7d"
+USAGE_DAYS = 7
+
+
+def _guard_enabled() -> None:
+    if not td.enabled():
+        raise ApiError("TOKENDANCE_DISABLED", "观猹通道暂未开启", 503)
+
+
+def _as_error(exc: td.TokendanceError) -> ApiError:
+    if exc.kind == "unauthorized":
+        return ApiError("TOKENDANCE_REAUTH", "观猹授权已失效，请重新绑定", 409)
+    if exc.kind == "forbidden":
+        return ApiError("TOKENDANCE_FORBIDDEN", "这把 Key 没有该模型的权限，或应用被禁用", 409)
+    if exc.kind == "rate_limited":
+        return ApiError("TOKENDANCE_BUSY", "观猹接口繁忙，请稍后再试", 429)
+    if exc.kind == "bad_request":
+        return ApiError("TOKENDANCE_BAD_REQUEST", exc.message, 400)
+    return ApiError("TOKENDANCE_UNAVAILABLE", "观猹服务暂不可用，请稍后再试", 503)
+
+
+def _plain_key(account_id: str) -> tuple[str, TokendanceKeyRecord]:
+    record = store.tokendance_key(account_id)
+    if record is None:
+        raise invalid("还没有绑定观猹账号", "TOKENDANCE_NOT_BOUND")
+    try:
+        key = secretbox.decrypt(record.keyEnc)
+    except ValueError as exc:
+        raise ApiError("TOKENDANCE_REAUTH", "观猹授权已失效，请重新绑定", 409) from exc
+    return key, record
+
+
+def _audit(action: str, actor_id: str, target: str, detail: str = "") -> None:
+    store.add_audit(
+        AuditRecord(
+            auditId=uuid.uuid4().hex,
+            action=action,
+            actorId=actor_id,
+            target=target,
+            detail=detail[:500] or None,
+            createdAt=iso(now()),
+        )
+    )
+
+
+# —— 授权上下文（无状态 state） ——
+
+
+def _make_state(account_id: str) -> tuple[str, str]:
+    verifier = td.new_verifier()
+    payload = json.dumps(
+        {"v": verifier, "a": account_id, "t": int(time.time())},
+        separators=(",", ":"),
+    )
+    return verifier, secretbox.encrypt(payload)
+
+
+def _read_state(state: str, *, expect_account: str | None = None) -> tuple[str, str]:
+    try:
+        payload = json.loads(secretbox.decrypt(state))
+    except (ValueError, json.JSONDecodeError) as exc:
+        raise invalid("授权上下文无效，请重新发起绑定", "TOKENDANCE_STATE") from exc
+    account_id = str(payload.get("a") or "")
+    verifier = str(payload.get("v") or "")
+    issued = int(payload.get("t") or 0)
+    if not account_id or len(verifier) < 43:
+        raise invalid("授权上下文无效，请重新发起绑定", "TOKENDANCE_STATE")
+    if time.time() - issued > STATE_TTL:
+        raise invalid("授权已超时，请重新发起绑定", "TOKENDANCE_STATE")
+    if expect_account and account_id != expect_account:
+        raise invalid("授权上下文与当前账号不匹配", "TOKENDANCE_STATE")
+    return account_id, verifier
+
+
+def _web_base() -> str:
+    import os
+
+    return os.getenv("VIBE_WEB_BASE", "").strip().rstrip("/")
+
+
+# —— 绑定 ——
+
+
+def _bind(account_id: str, code: str, verifier: str) -> TokendanceKeyRecord:
+    try:
+        key = td.exchange_key(code, verifier)
+        info = td.key_info(key)
+        snapshot = td.balance(key)
+    except td.TokendanceError as exc:
+        raise _as_error(exc) from exc
+
+    # user_id 只能从用量记录里读（官方没有 userinfo）；全新账号为空，先留着待补
+    user_id: str | None = None
+    try:
+        rows = td.usage(key, limit=1)
+        if rows:
+            user_id = str(rows[0].get("user_id") or "").strip() or None
+    except td.TokendanceError:
+        user_id = None
+
+    stamp = iso(now())
+    existing = store.tokendance_key(account_id)
+    record = TokendanceKeyRecord(
+        accountId=account_id,
+        keyEnc=secretbox.encrypt(key),
+        keyName=(str(info.get("name") or "") or None),
+        userId=user_id,
+        expiresAt=(str(info.get("expiresAt") or "") or None),
+        status="active",
+        balance=snapshot["balance"],
+        credits=snapshot["credits"],
+        creditsUsed=snapshot["creditsUsed"],
+        checkedAt=stamp,
+        createdAt=existing.createdAt if existing else stamp,
+        updatedAt=stamp,
+    )
+    # 同一观猹账号被别人绑走过 → store 抛 409，这里不吞
+    store.put_tokendance_key(record)
+    _audit(
+        "tokendance.bind",
+        account_id,
+        secretbox.mask(key),
+        f"绑定观猹 Key（user_id={user_id or '待补'}）",
+    )
+    return record
+
+
+# —— 取数 ——
+
+
+def _usage_window() -> str:
+    """近 7 天，北京时间，格式 `YYYYMMDD-YYYYMMDD`（含起止两天）。"""
+    current = now()
+    start = current - timedelta(days=USAGE_DAYS - 1)
+    return f"{start.strftime('%Y%m%d')}-{current.strftime('%Y%m%d')}"
+
+
+def _aggregate(rows: list[dict[str, Any]]) -> tuple[int, int, dict, dict, str | None]:
+    cost = 0
+    models: dict[str, dict[str, int]] = {}
+    app_urls: dict[str, dict[str, int]] = {}
+    last: str | None = None
+    for row in rows:
+        try:
+            item_cost = int(row.get("cost") or 0)
+        except (TypeError, ValueError):
+            item_cost = 0
+        cost += item_cost
+        model = str(row.get("model_slug") or "未知")
+        app_url = str(row.get("app_url") or "").strip()
+        model_bucket = models.setdefault(model, {"calls": 0, "cost": 0})
+        model_bucket["calls"] += 1
+        model_bucket["cost"] += item_cost
+        if app_url:
+            bucket = app_urls.setdefault(app_url, {"calls": 0, "cost": 0})
+            bucket["calls"] += 1
+            bucket["cost"] += item_cost
+        if last is None:
+            last = str(row.get("created_at") or "") or None
+    return len(rows), cost, models, app_urls, last
+
+
+def _refresh_usage(account_id: str, key: str, *, force: bool = False) -> TokendanceUsageRecord:
+    cached = store.tokendance_usage(account_id, USAGE_WINDOW)
+    if cached is not None and not force:
+        try:
+            age = (now() - _parse(cached.refreshedAt)).total_seconds()
+        except ValueError:
+            age = SNAPSHOT_TTL + 1
+        if age < SNAPSHOT_TTL:
+            return cached
+    try:
+        rows = td.usage(key, limit=500, window=_usage_window())
+    except td.TokendanceError as exc:
+        if cached is not None and exc.kind in {"rate_limited", "unavailable"}:
+            return cached
+        raise _as_error(exc) from exc
+    calls, cost, models, app_urls, last = _aggregate(rows)
+    record = TokendanceUsageRecord(
+        accountId=account_id,
+        windowKey=USAGE_WINDOW,
+        calls=calls,
+        cost=cost,
+        models=models,
+        appUrls=app_urls,
+        lastCallAt=last,
+        refreshedAt=iso(now()),
+    )
+    store.put_tokendance_usage(record)
+    return record
+
+
+def _parse(stamp: str):
+    from datetime import datetime
+
+    return datetime.fromisoformat(stamp)
+
+
+def _usage_view(record: TokendanceUsageRecord | None) -> TokendanceUsageView:
+    if record is None:
+        return TokendanceUsageView(window=USAGE_WINDOW)
+    models = [
+        {"model": name, "calls": data.get("calls", 0), "cost": round(data.get("cost", 0) / td.MICRO_PER_YUAN, 2)}
+        for name, data in sorted(record.models.items(), key=lambda kv: kv[1].get("calls", 0), reverse=True)
+    ][:5]
+    app_urls = [
+        {"appUrl": url, "calls": data.get("calls", 0), "cost": round(data.get("cost", 0) / td.MICRO_PER_YUAN, 2)}
+        for url, data in sorted(record.appUrls.items(), key=lambda kv: kv[1].get("calls", 0), reverse=True)
+    ]
+    return TokendanceUsageView(
+        window=USAGE_WINDOW,
+        calls=record.calls,
+        cost=round(record.cost / td.MICRO_PER_YUAN, 2),
+        models=models,
+        appUrls=app_urls,
+        lastCallAt=record.lastCallAt,
+        refreshedAt=record.refreshedAt,
+    )
+
+
+def _key_view(record: TokendanceKeyRecord | None) -> TokendanceKeyView:
+    if record is None:
+        return TokendanceKeyView()
+    view = TokendanceKeyView(
+        bound=True,
+        userId=record.userId,
+        keyName=record.keyName,
+        expiresAt=record.expiresAt,
+        status=record.status,
+        balance=None if record.balance is None else round(record.balance / td.MICRO_PER_YUAN, 2),
+        credits=None if record.credits is None else round(record.credits / td.MICRO_PER_YUAN, 2),
+        creditsUsed=None if record.creditsUsed is None else round(record.creditsUsed / td.MICRO_PER_YUAN, 2),
+        checkedAt=record.checkedAt,
+    )
+    try:
+        view.keyMasked = secretbox.mask(secretbox.decrypt(record.keyEnc))
+    except ValueError:
+        view.keyMasked = "已失效"
+    return view
+
+
+def _has_track_work(account_id: str) -> bool:
+    return any(
+        work.tokendanceTrack and work.authorId == account_id for work in store.list_works()
+    )
+
+
+def _claim_state(account_id: str) -> TokendanceClaimState:
+    if not _has_track_work(account_id):
+        return TokendanceClaimState(eligible=False, reason="not_track")
+    record = store.code_of_account(account_id)
+    if record is None:
+        return TokendanceClaimState(eligible=True)
+    if record.status == "redeemed":
+        return TokendanceClaimState(
+            eligible=False,
+            reason="already_redeemed",
+            credits=None if record.credits is None else round(record.credits / td.MICRO_PER_YUAN, 2),
+            claimedAt=record.claimedAt,
+            redeemedAt=record.redeemedAt,
+        )
+    if record.status in {"claimed", "pending"}:
+        return TokendanceClaimState(
+            eligible=False, reason="pending", claimedAt=record.claimedAt
+        )
+    return TokendanceClaimState(eligible=True)
+
+
+# —— 端点 ——
+
+
+@router.get(
+    "/tokendance/status",
+    response_model=Envelope[TokendanceStatus],
+    summary="观猹账户状态：绑定、余额、近 7 天用量、能否领 ¥58",
+)
+def status(account: AccountDep) -> Envelope[TokendanceStatus]:
+    if not td.enabled():
+        return Envelope(
+            data=TokendanceStatus(
+                enabled=False,
+                key=TokendanceKeyView(),
+                usage=TokendanceUsageView(),
+                claim=TokendanceClaimState(),
+            )
+        )
+    record = store.tokendance_key(account.accountId)
+    usage = None
+    if record is not None and record.status == "active":
+        try:
+            key = secretbox.decrypt(record.keyEnc)
+        except ValueError:
+            key = ""
+        if key:
+            try:
+                usage = _refresh_usage(account.accountId, key)
+            except ApiError:
+                usage = store.tokendance_usage(account.accountId, USAGE_WINDOW)
+    return Envelope(
+        data=TokendanceStatus(
+            enabled=True,
+            key=_key_view(record),
+            usage=_usage_view(usage),
+            claim=_claim_state(account.accountId),
+        )
+    )
+
+
+@router.post(
+    "/tokendance/authorize",
+    response_model=Envelope[TokendanceAuthOut],
+    summary="发起观猹授权：返回授权链接（回调 / 粘码两种模式）",
+)
+def authorize(
+    account: AccountDep,
+    mode: str = Query(default="auto", pattern="^(auto|callback|headless)$"),
+) -> Envelope[TokendanceAuthOut]:
+    _guard_enabled()
+    import os
+
+    _, state = _make_state(account.accountId)
+    payload = json.loads(secretbox.decrypt(state))
+    challenge = td.challenge_for(str(payload["v"]))
+    callback = os.getenv("VIBE_TOKENDANCE_CALLBACK", "").strip()
+    use_callback = mode == "callback" or (mode == "auto" and callback.startswith("https://"))
+    auth = td.auth_url(
+        challenge=challenge,
+        callback_url=callback if use_callback else None,
+        key_name=f"LinkGen 2026 Vibe · {account.nickname}"[:80],
+    )
+    return Envelope(
+        data=TokendanceAuthOut(
+            authUrl=auth,
+            state=state,
+            mode="callback" if use_callback else "headless",
+        )
+    )
+
+
+@router.post(
+    "/tokendance/bind",
+    response_model=Envelope[TokendanceKeyView],
+    summary="用授权码完成绑定（无回调时用户手动粘贴）",
+)
+def bind(body: TokendanceBindIn, account: AccountDep) -> Envelope[TokendanceKeyView]:
+    _guard_enabled()
+    verifier = ""
+    if body.state:
+        _, verifier = _read_state(body.state, expect_account=account.accountId)
+    if not verifier:
+        raise invalid("缺少授权上下文，请从授权页重新发起", "TOKENDANCE_STATE")
+    record = _bind(account.accountId, body.code.strip(), verifier)
+    return Envelope(data=_key_view(record))
+
+
+@router.get(
+    "/tokendance/callback",
+    summary="观猹授权回调（浏览器跳转，无 Bearer）",
+)
+def callback(
+    code: str = Query(min_length=8, max_length=512),
+    state: str = Query(min_length=8, max_length=2048),
+    error: str | None = Query(default=None),
+) -> Any:
+    web = _web_base()
+    if error:
+        target = f"{web}/#/me?tokendance=denied" if web else None
+        return RedirectResponse(target) if target else Envelope(data={"ok": False, "error": error})
+    account_id, verifier = _read_state(state)
+    try:
+        _bind(account_id, code.strip(), verifier)
+    except ApiError as exc:
+        if not web:
+            raise
+        return RedirectResponse(f"{web}/#/me?tokendance=fail&code={exc.code}")
+    if not web:
+        return Envelope(data={"ok": True})
+    return RedirectResponse(f"{web}/#/me?tokendance=ok")
+
+
+@router.post(
+    "/tokendance/claim",
+    response_model=Envelope[TokendanceClaimResult],
+    summary="领取 ¥58：取出码池里的一枚，用本人 Key 服务端代兑",
+)
+def claim(account: AccountDep) -> Envelope[TokendanceClaimResult]:
+    _guard_enabled()
+    if not _has_track_work(account.accountId):
+        raise forbidden("先提交一件观猹赛道作品，再来领这笔额度")
+    existing = store.code_of_account(account.accountId)
+    if existing is not None and existing.status == "redeemed":
+        raise conflict("已经领过了", "TOKENDANCE_ALREADY_CLAIMED")
+    if existing is not None and existing.status in {"claimed", "pending"}:
+        raise conflict("上一次领取还在处理中，请稍后刷新", "TOKENDANCE_PENDING")
+
+    key, record = _plain_key(account.accountId)
+    code = store.claim_redemption_code(account.accountId)
+    if code is None:
+        raise conflict("这一批已经发完，请联系运营补码", "TOKENDANCE_NO_CODE")
+
+    try:
+        credits = td.redeem(key, code.code)
+    except td.TokendanceError as exc:
+        if exc.kind == "bad_request":
+            store.mark_redemption_code(code.code, "invalid", note=exc.message)
+            raise conflict(
+                "这枚兑换码无效或已被使用，请联系运营换一枚", "TOKENDANCE_CODE_INVALID"
+            ) from exc
+        # 网络/5xx：结果未知，绝不重试；落 pending 等人工对账
+        store.mark_redemption_code(code.code, "pending", note=f"{exc.kind}: {exc.message}")
+        raise ApiError(
+            "TOKENDANCE_PENDING", "兑换结果未确认，请勿重复点击，稍后会自动对账", 409
+        ) from exc
+
+    if credits <= 0:
+        store.mark_redemption_code(code.code, "pending", note="返回 credits=0")
+        raise ApiError("TOKENDANCE_PENDING", "兑换结果未确认，稍后会自动对账", 409)
+
+    store.mark_redemption_code(code.code, "redeemed", credits=credits)
+    _audit(
+        "tokendance.claim",
+        account.accountId,
+        secretbox.mask(key),
+        f"代兑成功 {credits} 微元（{code.code[:4]}…{code.code[-4:]}）",
+    )
+
+    balance = record.balance or 0
+    try:
+        snapshot = td.balance(key)
+        balance = snapshot["balance"]
+        store.touch_tokendance_balance(
+            account.accountId,
+            balance=snapshot["balance"],
+            credits=snapshot["credits"],
+            credits_used=snapshot["creditsUsed"],
+            checked_at=iso(now()),
+        )
+    except (td.TokendanceError, AttributeError):
+        balance = balance + credits
+
+    yuan = round(credits / td.MICRO_PER_YUAN, 2)
+    return Envelope(
+        data=TokendanceClaimResult(
+            credits=yuan,
+            balance=round(balance / td.MICRO_PER_YUAN, 2),
+            message=f"已到账 ¥{yuan:.2f}，钱已经进你自己的观猹账户",
+        )
+    )
+
+
+@router.delete(
+    "/tokendance/key",
+    response_model=Envelope[TokendanceKeyView],
+    summary="解绑观猹 Key（只删本地密文，官方没有吊销接口）",
+)
+def unbind(account: AccountDep) -> Envelope[TokendanceKeyView]:
+    store.drop_tokendance_key(account.accountId)
+    _audit("tokendance.unbind", account.accountId, "-", "解绑观猹 Key")
+    return Envelope(data=TokendanceKeyView())

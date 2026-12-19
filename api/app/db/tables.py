@@ -15,6 +15,7 @@ from __future__ import annotations
 
 from sqlalchemy import (
     JSON,
+    BigInteger,
     Boolean,
     CheckConstraint,
     ForeignKey,
@@ -23,6 +24,7 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    text,
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
@@ -403,3 +405,90 @@ class AwardGrantRow(Base):
     created_by: Mapped[str | None] = mapped_column(String(64), nullable=True)
     created_at: Mapped[str] = mapped_column(String(40), index=True)
     updated_at: Mapped[str] = mapped_column(String(40))
+
+
+class TokendanceKeyRow(Base):
+    """活动账号 ↔ 观猹 Key 的绑定（一个账号一把，account_id 主键）。
+
+    Key 是用户授权给我们的钱包凭据，能花他的钱，所以**只存 Fernet 密文**：
+    接口、日志、导出、异常栈里都不许出现明文。
+
+    `user_id` 从 `/usage` 记录里读出来（实测换新 Key 后不变），是他观猹账户的
+    稳定标识：用它可以做到「同一个人换设备重新授权也只算一个人」。
+    """
+
+    __tablename__ = "event_tokendance_keys"
+
+    account_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    key_enc: Mapped[str] = mapped_column(Text)
+    key_name: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    user_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    expires_at: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    # active=可用 / invalid=失效（401/403、用户解绑、重新授权覆盖）
+    status: Mapped[str] = mapped_column(String(16), default="active")
+    # 最近一次余额快照，单位微元（1 元 = 1,000,000）
+    balance: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    credits: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    credits_used: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    checked_at: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    created_at: Mapped[str] = mapped_column(String(40))
+    updated_at: Mapped[str] = mapped_column(String(40))
+
+    # 同一个观猹账号只能绑一个活动账号；只对已探测到 user_id 的绑定生效。
+    # 这里声明是为了 `create_all`（单测 reset）也能建出来；线上 migrate 另有一条
+    # 同名 `CREATE UNIQUE INDEX IF NOT EXISTS`，重复执行安全。
+    __table_args__ = (
+        Index(
+            "ux_tokendance_keys_user",
+            "user_id",
+            unique=True,
+            postgresql_where=text("user_id IS NOT NULL"),
+            sqlite_where=text("user_id IS NOT NULL"),
+        ),
+    )
+
+
+class RedemptionCodeRow(Base):
+    """观猹兑换码池。码是一次性的，兑完即废，所以状态机只管一件事：别发给两个人。
+
+    status 流转：unused → claimed（已发给某人，正在兑）→ redeemed（已到账）
+    / invalid（兑失败且确定不可用）/ pending（超时，需人工对账）
+    """
+
+    __tablename__ = "event_redemption_codes"
+
+    code: Mapped[str] = mapped_column(String(120), primary_key=True)
+    # 面额，单位元；实测码里写死，¥1 的码不会变成 ¥58
+    face_value: Mapped[int] = mapped_column(Integer, default=58)
+    batch: Mapped[str] = mapped_column(String(64), default="default", index=True)
+    status: Mapped[str] = mapped_column(String(16), default="unused", index=True)
+    account_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    # 实际到账，单位微元；兑成功才写
+    credits: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    note: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    created_at: Mapped[str] = mapped_column(String(40))
+    claimed_at: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    redeemed_at: Mapped[str | None] = mapped_column(String(40), nullable=True)
+
+
+class TokendanceUsageRow(Base):
+    """用量快照：一次拉取算一行，按 (账号, 窗口) 覆盖写。
+
+    官方没有平台级汇总接口，也没有 app_url 过滤参数，只能拿每个用户自己的 Key
+    把明细拉回来本地聚合。所以这里存的是**镜像**，页面必须标刷新时间。
+    """
+
+    __tablename__ = "event_tokendance_usage"
+
+    account_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    # 7d / 30d / 20261219-20261225
+    window_key: Mapped[str] = mapped_column(String(24), primary_key=True)
+    calls: Mapped[int] = mapped_column(Integer, default=0)
+    # 微元
+    cost: Mapped[int] = mapped_column(BigInteger, default=0)
+    # {"glm-4.5-air": {"calls": 3, "cost": 1200}, ...}
+    models_json: Mapped[dict] = mapped_column(JSON, default=dict)
+    # {"https://x/work/1": {"calls": 2, "cost": 900}, ...}
+    app_urls_json: Mapped[dict] = mapped_column(JSON, default=dict)
+    last_call_at: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    refreshed_at: Mapped[str] = mapped_column(String(40))

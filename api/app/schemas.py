@@ -957,3 +957,123 @@ class BroadcastCopy(BaseModel):
     phase: Phase
     text: str
     stats: dict[str, int]
+
+
+# —— 观猹（TokenDance） ——
+# 金额一律在这里换成「元」再出接口：微元是合作方的存储单位，前端不该看到 9 位数。
+
+
+class TokendanceKeyView(BaseModel):
+    """Key 的**可公开**视图：永远不含明文，只有后四位与状态。"""
+
+    bound: bool = False
+    userId: str | None = None
+    keyName: str | None = None
+    keyMasked: str | None = None
+    expiresAt: str | None = None
+    status: Literal["active", "invalid"] | None = None
+    balance: float | None = None
+    credits: float | None = None
+    creditsUsed: float | None = None
+    checkedAt: str | None = None
+
+
+class TokendanceUsageView(BaseModel):
+    window: str = "7d"
+    calls: int = 0
+    cost: float = 0.0
+    # [{model, calls, cost}]
+    models: list[dict[str, object]] = []
+    # [{appUrl, calls, cost}]，用来让作者发现「地址填错了」
+    appUrls: list[dict[str, object]] = []
+    lastCallAt: str | None = None
+    refreshedAt: str | None = None
+
+
+class TokendanceClaimState(BaseModel):
+    eligible: bool = False
+    # why_not / already_redeemed / pending / no_code / not_track
+    reason: str | None = None
+    credits: float | None = None
+    claimedAt: str | None = None
+    redeemedAt: str | None = None
+
+
+class TokendanceStatus(BaseModel):
+    enabled: bool
+    key: TokendanceKeyView
+    usage: TokendanceUsageView
+    claim: TokendanceClaimState
+
+
+class TokendanceAuthOut(BaseModel):
+    authUrl: str
+    # 无状态 state（含加密后的 code_verifier），回调/粘码时原样带回
+    state: str
+    mode: Literal["callback", "headless"]
+
+
+class TokendanceBindIn(BaseModel):
+    code: str = Field(min_length=8, max_length=512)
+    state: str | None = Field(default=None, max_length=2048)
+
+
+class TokendanceClaimResult(BaseModel):
+    credits: float
+    balance: float
+    message: str
+
+
+class TokendanceCodeRow(BaseModel):
+    code: str
+    faceValue: int
+    batch: str
+    status: str
+    accountId: str | None = None
+    credits: float | None = None
+    note: str | None = None
+    createdAt: str
+    claimedAt: str | None = None
+    redeemedAt: str | None = None
+
+
+class TokendanceCodePage(BaseModel):
+    stats: dict[str, int]
+    items: list[TokendanceCodeRow]
+
+
+class TokendanceImportIn(BaseModel):
+    """批量导入：一行一个码，支持 `码` 或 `码,面额` 或 `码,面额,批次`。"""
+
+    text: str = Field(min_length=1, max_length=200_000)
+    batch: str = Field(default="default", max_length=64)
+    faceValue: int = Field(default=58, ge=1, le=100_000)
+
+
+class TokendanceImportResult(BaseModel):
+    added: int
+    duplicate: int
+    received: int
+    stats: dict[str, int]
+
+
+class TokendanceUserRow(BaseModel):
+    accountId: str
+    nickname: str
+    email: str | None = None
+    bound: bool = False
+    userId: str | None = None
+    keyStatus: str | None = None
+    balance: float | None = None
+    calls7d: int = 0
+    cost7d: float = 0.0
+    lastCallAt: str | None = None
+    checkedAt: str | None = None
+    hasTrackWork: bool = False
+
+
+class TokendanceUserPage(BaseModel):
+    items: list[TokendanceUserRow]
+    total: int
+    refreshedAt: str | None = None
+    usageNote: str

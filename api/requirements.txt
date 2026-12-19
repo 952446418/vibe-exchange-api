@@ -4,6 +4,8 @@ pydantic>=2.7,<3.0
 sqlalchemy>=2.0,<2.2
 psycopg[binary]>=3.2
 redis>=5.0
+# 观猹 Key 的对称加密（Fernet），只在服务端用
+cryptography>=42
 
 # 开发/测试
 pytest>=8.0

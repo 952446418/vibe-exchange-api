@@ -1,0 +1,188 @@
+"""观猹绑定与代兑：身份去重、Key 不外泄、码不重复发。
+
+这里刻意不测「接口能不能通」，测的是三件会出错就赔钱的事：
+1. 同一个人换设备重新授权（新 Key、同 user_id）不能变成两个账号；
+2. Key 明文不能出现在任何响应里；
+3. 兑换码被占位之后，失败/超时不能自动重发（宁可 pending 也不能一码两用）。
+"""
+
+from __future__ import annotations
+
+import json
+
+import pytest
+
+from app.domain import tokendance as td
+from app.store import store
+from tests.conftest import API, auth
+
+KEY = "sk-test-0123456789abcdef0123456789abcdef"
+USER = "01KSV7ZM2R8SR565M5F4VYCEBM"
+
+
+def _fake_balance(_key: str) -> dict[str, int]:
+    return {"credits": 111_000_000, "creditsUsed": 457_031, "balance": 110_542_969}
+
+
+def _fake_usage(_key: str, **_kwargs) -> list[dict]:
+    return [
+        {
+            "user_id": USER,
+            "cost": 8,
+            "model_slug": "glm-4.5-air",
+            "app_url": "https://demo.example.com/app",
+            "created_at": "2026-12-19T06:34:58Z",
+        }
+    ]
+
+
+@pytest.fixture()
+def patched(monkeypatch):
+    monkeypatch.setattr(td, "exchange_key", lambda code, verifier: KEY)
+    monkeypatch.setattr(
+        td,
+        "key_info",
+        lambda key: {"name": "LinkGen 2026 Vibe", "expiresAt": None, "quotaLimit": None},
+    )
+    monkeypatch.setattr(td, "balance", _fake_balance)
+    monkeypatch.setattr(td, "usage", _fake_usage)
+    return monkeypatch
+
+
+def _bind(client, account: str):
+    started = client.post(
+        f"{API}/tokendance/authorize", headers=auth(account), params={"mode": "headless"}
+    )
+    assert started.status_code == 200, started.text
+    state = started.json()["data"]["state"]
+    return client.post(
+        f"{API}/tokendance/bind",
+        headers=auth(account),
+        json={"code": "code-from-tokendance-1234", "state": state},
+    )
+
+
+def _submit(client, account: str):
+    return client.post(
+        f"{API}/works",
+        headers=auth(account),
+        json={
+            "title": "能跑的小工具",
+            "description": "一个真的能调模型的 AI 小工具。",
+            "category": "工具",
+            "demoUrl": "https://demo.example.com/app",
+            "tokenPay": True,
+            "tokendanceTrack": True,
+            "appUrl": "https://demo.example.com/app",
+            "modelSlug": "glm-4.5-air",
+        },
+    )
+
+
+def test_authorize_returns_pkce_link_without_callback(client) -> None:
+    started = client.post(
+        f"{API}/tokendance/authorize", headers=auth("u-a"), params={"mode": "headless"}
+    )
+    assert started.status_code == 200
+    data = started.json()["data"]
+    assert "code_challenge=" in data["authUrl"]
+    assert data["mode"] == "headless"
+    assert "callback_url" not in data["authUrl"]
+    # state 是密文，里面不能有 verifier 明文
+    assert data["state"] != data["authUrl"]
+
+
+def test_bind_hides_key_and_exposes_user_id(client, patched) -> None:
+    bound = _bind(client, "u-a")
+    assert bound.status_code == 200, bound.text
+    payload = json.dumps(bound.json(), ensure_ascii=False)
+    assert KEY not in payload
+    assert bound.json()["data"]["keyMasked"].startswith("sk-tes")
+
+    status = client.get(f"{API}/tokendance/status", headers=auth("u-a")).json()["data"]
+    assert status["key"]["bound"] is True
+    assert status["key"]["userId"] == USER
+    assert status["key"]["balance"] == 110.54
+    assert status["usage"]["calls"] == 1
+    assert status["claim"]["reason"] == "not_track"
+
+
+def test_same_tokendance_user_cannot_bind_two_accounts(client, patched) -> None:
+    assert _bind(client, "u-a").status_code == 200
+    second = _bind(client, "u-b")
+    assert second.status_code == 409
+    assert second.json()["error"]["code"] == "CONFLICT"
+    assert store.tokendance_key("u-b") is None
+
+
+def test_claim_requires_track_work(client, patched) -> None:
+    _bind(client, "u-a")
+    store.import_redemption_codes([("CODE-1", 58, "b1")])
+    denied = client.post(f"{API}/tokendance/claim", headers=auth("u-a"))
+    assert denied.status_code == 403
+    # 码没被占走
+    assert store.redemption_stats()["unused"] == 1
+
+
+def test_claim_no_code_left(client, patched) -> None:
+    _bind(client, "u-a")
+    _submit(client, "u-a")
+    empty = client.post(f"{API}/tokendance/claim", headers=auth("u-a"))
+    assert empty.status_code == 409
+    assert empty.json()["error"]["code"] == "TOKENDANCE_NO_CODE"
+
+
+def test_claim_redeems_once_then_blocks(client, patched) -> None:
+    _bind(client, "u-a")
+    _submit(client, "u-a")
+    store.import_redemption_codes([("CODE-1", 58, "b1"), ("CODE-2", 58, "b1")])
+    patched.setattr(td, "redeem", lambda key, code: 58_000_000)
+
+    first = client.post(f"{API}/tokendance/claim", headers=auth("u-a"))
+    assert first.status_code == 200, first.text
+    assert first.json()["data"]["credits"] == 58.0
+    assert store.redemption_stats()["redeemed"] == 1
+
+    again = client.post(f"{API}/tokendance/claim", headers=auth("u-a"))
+    assert again.status_code == 409
+    assert again.json()["error"]["code"] == "TOKENDANCE_ALREADY_CLAIMED"
+    # 第二枚没被动过
+    assert store.redemption_stats()["unused"] == 1
+
+
+def test_claim_bad_code_marks_invalid_and_does_not_leak_code(client, patched) -> None:
+    _bind(client, "u-a")
+    _submit(client, "u-a")
+    store.import_redemption_codes([("CODE-BAD", 58, "b1")])
+
+    def boom(key: str, code: str) -> int:
+        raise td.TokendanceError("bad_request", "无效兑换码", status=400)
+
+    patched.setattr(td, "redeem", boom)
+    response = client.post(f"{API}/tokendance/claim", headers=auth("u-a"))
+    assert response.status_code == 409
+    assert response.json()["error"]["code"] == "TOKENDANCE_CODE_INVALID"
+    assert "CODE-BAD" not in response.text
+    assert store.redemption_stats()["invalid"] == 1
+
+
+def test_claim_timeout_goes_pending_not_retried(client, patched) -> None:
+    _bind(client, "u-a")
+    _submit(client, "u-a")
+    store.import_redemption_codes([("CODE-SLOW", 58, "b1")])
+
+    def timeout(key: str, code: str) -> int:
+        raise td.TokendanceError("unavailable", "ConnectionError")
+
+    patched.setattr(td, "redeem", timeout)
+    response = client.post(f"{API}/tokendance/claim", headers=auth("u-a"))
+    assert response.status_code == 409
+    assert response.json()["error"]["code"] == "TOKENDANCE_PENDING"
+    assert store.redemption_stats()["pending"] == 1
+    assert store.redemption_stats()["unused"] == 0
+
+
+def test_unbind_clears_binding(client, patched) -> None:
+    _bind(client, "u-a")
+    assert client.delete(f"{API}/tokendance/key", headers=auth("u-a")).status_code == 200
+    assert store.tokendance_key("u-a") is None

@@ -11,6 +11,7 @@ from datetime import datetime, timedelta
 
 from app.config import beijing_day, event_config
 from app.domain.clock import iso, now
+from app.errors import conflict
 from app.models import (
     AccountRecord,
     AdminAccountRecord,
@@ -19,9 +20,12 @@ from app.models import (
     FeedRecord,
     InvestmentRecord,
     LedgerRecord,
+    RedemptionCodeRecord,
     ReviewRecord,
     ShareClaimRecord,
     ShareIntentRecord,
+    TokendanceKeyRecord,
+    TokendanceUsageRecord,
     UserEventRecord,
     UserIdentityRecord,
     WorkRecord,
@@ -89,6 +93,10 @@ class Store:
         # 后台账号：id → 记录（邮箱密码登录，与活动用户完全分开）
         self.admin_accounts: dict[str, AdminAccountRecord] = {}
         self.admin_credentials: dict[str, str] = {}
+        # 观猹：账号 → Key 绑定 / 兑换码 / 用量快照（快照 key=(accountId, windowKey)）
+        self.td_keys: dict[str, TokendanceKeyRecord] = {}
+        self.td_codes: dict[str, RedemptionCodeRecord] = {}
+        self.td_usage: dict[tuple[str, str], TokendanceUsageRecord] = {}
         self._seed()
 
     def _seed(self) -> None:
@@ -967,6 +975,153 @@ class Store:
 
     def list_rank_snapshots(self, limit: int = 30) -> list[dict]:
         rows = sorted(self.rank_snapshots.values(), key=lambda row: row["day"], reverse=True)
+        return rows[:limit]
+
+    # —— 观猹（TokenDance）：绑定 / 码池 / 用量快照 ——
+
+    def tokendance_key(self, account_id: str) -> TokendanceKeyRecord | None:
+        return self.td_keys.get(account_id)
+
+    def tokendance_key_by_user(self, user_id: str) -> TokendanceKeyRecord | None:
+        if not user_id:
+            return None
+        for record in self.td_keys.values():
+            if record.userId == user_id:
+                return record
+        return None
+
+    def put_tokendance_key(self, record: TokendanceKeyRecord) -> None:
+        if record.userId:
+            other = self.tokendance_key_by_user(record.userId)
+            if other is not None and other.accountId != record.accountId:
+                raise conflict("这个观猹账号已经绑定过别的活动账号，请用原账号登录")
+        self.td_keys[record.accountId] = record
+
+    def touch_tokendance_balance(
+        self,
+        account_id: str,
+        *,
+        balance: int,
+        credits: int,
+        credits_used: int,
+        checked_at: str,
+        status: str = "active",
+    ) -> None:
+        record = self.td_keys.get(account_id)
+        if record is None:
+            return
+        record.balance = balance
+        record.credits = credits
+        record.creditsUsed = credits_used
+        record.checkedAt = checked_at
+        record.status = "active" if status == "active" else "invalid"
+        record.updatedAt = checked_at
+
+    def drop_tokendance_key(self, account_id: str) -> None:
+        self.td_keys.pop(account_id, None)
+
+    def list_tokendance_keys(self, limit: int = 500) -> list[TokendanceKeyRecord]:
+        rows = sorted(self.td_keys.values(), key=lambda row: row.createdAt, reverse=True)
+        return rows[:limit]
+
+    def import_redemption_codes(self, rows: list[tuple[str, int, str]]) -> dict[str, int]:
+        stamp = iso(now())
+        added = duplicate = 0
+        for code, face_value, batch in rows:
+            if code in self.td_codes:
+                duplicate += 1
+                continue
+            self.td_codes[code] = RedemptionCodeRecord(
+                code=code,
+                faceValue=face_value,
+                batch=batch,
+                status="unused",
+                createdAt=stamp,
+            )
+            added += 1
+        return {"added": added, "duplicate": duplicate, "received": len(rows)}
+
+    def claim_redemption_code(
+        self,
+        account_id: str,
+        *,
+        batch: str | None = None,
+        face_value: int | None = None,
+    ) -> RedemptionCodeRecord | None:
+        stamp = iso(now())
+        for code in sorted(self.td_codes, key=lambda key: self.td_codes[key].createdAt):
+            record = self.td_codes[code]
+            if record.status != "unused":
+                continue
+            if batch and record.batch != batch:
+                continue
+            if face_value and record.faceValue != face_value:
+                continue
+            record.status = "claimed"
+            record.accountId = account_id
+            record.claimedAt = stamp
+            return record
+        return None
+
+    def mark_redemption_code(
+        self,
+        code: str,
+        status: str,
+        *,
+        credits: int | None = None,
+        note: str | None = None,
+    ) -> None:
+        record = self.td_codes.get(code)
+        if record is None:
+            return
+        record.status = status  # type: ignore[assignment]
+        if credits is not None:
+            record.credits = credits
+        if note is not None:
+            record.note = note[:200]
+        if status == "redeemed":
+            record.redeemedAt = iso(now())
+
+    def code_of_account(self, account_id: str) -> RedemptionCodeRecord | None:
+        rows = [
+            record
+            for record in self.td_codes.values()
+            if record.accountId == account_id
+            and record.status in ("claimed", "redeemed", "pending")
+        ]
+        rows.sort(key=lambda row: row.createdAt, reverse=True)
+        return rows[0] if rows else None
+
+    def redemption_stats(self) -> dict[str, int]:
+        stats = {"unused": 0, "claimed": 0, "redeemed": 0, "invalid": 0, "pending": 0}
+        for record in self.td_codes.values():
+            stats[record.status] = stats.get(record.status, 0) + 1
+        return stats
+
+    def list_redemption_codes(
+        self, *, status: str | None = None, limit: int = 200
+    ) -> list[RedemptionCodeRecord]:
+        rows = [
+            record
+            for record in self.td_codes.values()
+            if status is None or record.status == status
+        ]
+        rows.sort(key=lambda row: row.createdAt, reverse=True)
+        return rows[:limit]
+
+    def put_tokendance_usage(self, record: TokendanceUsageRecord) -> None:
+        self.td_usage[(record.accountId, record.windowKey)] = record
+
+    def tokendance_usage(
+        self, account_id: str, window_key: str = "7d"
+    ) -> TokendanceUsageRecord | None:
+        return self.td_usage.get((account_id, window_key))
+
+    def list_tokendance_usage(
+        self, window_key: str = "7d", limit: int = 500
+    ) -> list[TokendanceUsageRecord]:
+        rows = [row for (_, key), row in self.td_usage.items() if key == window_key]
+        rows.sort(key=lambda row: row.cost, reverse=True)
         return rows[:limit]
 
     # —— 序列化 ——
