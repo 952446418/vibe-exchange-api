@@ -88,7 +88,10 @@ export function WorkCard({ work: w }: { work: Work }) {
           <button className={styles.title}>
             <b>{w.title}</b>
           </button>
-          <small>{w.category}</small>
+          <small>
+            {w.category}
+            {w.tokendanceTrack ? " · 观猹赛道" : ""}
+          </small>
         </div>
         <p>
           {w.author}
@@ -129,6 +132,23 @@ export function WorkDialog({ workId }: { workId: string }) {
       <p>
         {w.number}　·　{w.category}　·　{w.author}
       </p>
+      {w.tokendanceTrack && (
+        <div className={styles.track}>
+          <b>观猹专项奖</b>
+          <p>
+            AI 能力由 TokenDance 提供
+            {w.modelSlug ? ` · 指定模型 ${w.modelSlug}` : " · 以作品内实际调用为准"}
+            　·　不可更换
+          </p>
+          <p>
+            用你的 Token 钱包即可按量游玩：在作品里连接 TokenPay 钱包，新用户可在{" "}
+            <a href="https://tokendance.space/" target="_blank" rel="noreferrer">
+              观猹领取 ¥58 体验金 ↗
+            </a>
+            。模型由创作者写死，是为了让所有玩家的作答条件一致——这是评奖口径的一部分。
+          </p>
+        </div>
+      )}
       <p>{w.description}</p>
       <div className="row">
         <strong>

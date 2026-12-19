@@ -47,6 +47,25 @@
   border-color: #fff3b4;
   font-weight: 700;
 }
+.track {
+  margin-top: 14px;
+  padding: 12px 14px;
+  border: 1px solid #beb27159;
+  border-left: 3px solid var(--gold);
+  background: linear-gradient(120deg, #3c2f0f66, #042b20);
+  font-size: 14px;
+}
+.track b {
+  display: block;
+  margin-bottom: 6px;
+  color: var(--gold);
+}
+.track p + p {
+  margin-top: 6px;
+}
+.track a {
+  color: var(--gold);
+}
 .progress {
   margin-top: 16px;
   padding: 10px 14px;
