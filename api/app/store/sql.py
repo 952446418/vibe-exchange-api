@@ -1316,33 +1316,42 @@ class SqlStore:
     # —— 作品 ——
 
     def put_work(self, record: WorkRecord) -> WorkRecord:
-        with db_session() as s:
-            row = s.get(WorkRow, record.workId)
-            values = dict(
-                number=record.number,
-                title=record.title,
-                description=record.description,
-                category=record.category,
-                cover_url=record.coverUrl,
-                demo_url=record.demoUrl,
-                video_url=record.videoUrl,
-                token_pay=record.tokenPay,
-                tokendance_track=record.tokendanceTrack,
-                app_url=record.appUrl,
-                model_slug=record.modelSlug,
-                author=record.author,
-                author_id=record.authorId,
-                avatar_url=record.avatarUrl,
-                status=record.status,
-                reject_reason=record.rejectReason,
-                halted_reason=record.haltedReason,
-                created_at=record.createdAt,
-            )
-            if row is None:
-                s.add(WorkRow(work_id=record.workId, **values))
-            else:
-                for key, value in values.items():
-                    setattr(row, key, value)
+        try:
+            with db_session() as s:
+                row = s.get(WorkRow, record.workId)
+                values = dict(
+                    number=record.number,
+                    title=record.title,
+                    description=record.description,
+                    category=record.category,
+                    cover_url=record.coverUrl,
+                    demo_url=record.demoUrl,
+                    video_url=record.videoUrl,
+                    token_pay=record.tokenPay,
+                    tokendance_track=record.tokendanceTrack,
+                    app_url=record.appUrl,
+                    model_slug=record.modelSlug,
+                    author=record.author,
+                    author_id=record.authorId,
+                    avatar_url=record.avatarUrl,
+                    status=record.status,
+                    reject_reason=record.rejectReason,
+                    halted_reason=record.haltedReason,
+                    created_at=record.createdAt,
+                )
+                if row is None:
+                    s.add(WorkRow(work_id=record.workId, **values))
+                else:
+                    for key, value in values.items():
+                        setattr(row, key, value)
+        except IntegrityError:
+            # 并发撞上 app_url 唯一索引：应用层的「先查再写」挡不住同时提交的两件作品，
+            # 这里翻译成 409，而不是把数据库报错抛成 500。
+            if record.appUrl:
+                raise conflict(
+                    "这个 App URL 已经被另一件作品登记，同一地址不能重复参赛（消耗会算到一起）"
+                ) from None
+            raise
         return record
 
     def set_work_status(
