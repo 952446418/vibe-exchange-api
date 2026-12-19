@@ -1049,6 +1049,8 @@ class Store:
         face_value: int | None = None,
     ) -> RedemptionCodeRecord | None:
         stamp = iso(now())
+        if self.code_of_account(account_id) is not None:
+            return None
         for code in sorted(self.td_codes, key=lambda key: self.td_codes[key].createdAt):
             record = self.td_codes[code]
             if record.status != "unused":
