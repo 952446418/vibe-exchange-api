@@ -450,3 +450,23 @@ VIBE_CLOCK=2026-12-29T13:00:00+08:00 scripts/drill.sh   # 锁仓期：榜单隐�
    是一堆指向 `/media/<uuid>` 的地址，文件却没了。现在 `scripts/backup-db.sh` 同时打
    `vibe-media-<时间>.tar.gz`（卷内文件数与包内文件数必须一致，否则报错退出），保留 7 天；
    `scripts/watchdog.sh` 在媒体卷非空时检查媒体包新鲜度（26 小时），空卷不误报。
+
+## 观猹（TokenPay）专项奖：作品字段与登记口径（2026-12-19）
+
+合作方观猹按 **App URL 完整字符串**归集调用消耗，所以「地址」在本系统里是一等公民，不是备注。
+
+| 字段 | 位置 | 说明 |
+| --- | --- | --- |
+| `tokendanceTrack` | `event_works.tokendance_track` | 是否参评观猹专项奖；默认 false，非参评作品对外不出现任何观猹字样 |
+| `appUrl` | `event_works.app_url` | 作品归因地址，**仅后台可见**，部分唯一索引保证一址一作 |
+| `modelSlug` | `event_works.model_slug` | 作品写死的模型名，详情页展示给玩家做预期管理 |
+| `tokenPay` | 已有字段 | 「已接入 TokenPay」自检勾选，仅作运营参考，不参与校验 |
+
+校验口径（`api/app/domain/rules.py` + `api/app/routers/works.py`）：
+
+- 参评必填 `appUrl` 与模型；地址必须 http(s)、不带账号密码、不带 `#` 片段（带 `#` 用户复制时极易丢一段，统计会对不上）
+- 同一 `appUrl` 不能登记第二件作品 → `APP_URL_TAKEN`；登记后改地址 → `APP_URL_LOCKED`，模型名可改
+- 视频类作品不得参评（没有可调用的 AI 交互）→ `TOKENDANCE_VIDEO`
+- 退出赛道自动清空地址与模型，避免留下「未参评却有归因地址」的脏数据
+
+创作者接入提示词见 `docs/tokendance-接入提示词.md`，规则页「观猹专项奖」小节可在后台逐条改。
