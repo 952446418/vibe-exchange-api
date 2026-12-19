@@ -34,6 +34,8 @@ from app.domain.snapshot import take_snapshot as take_snapshot_now
 from app.errors import conflict, forbidden, invalid, not_found
 from app.models import AuditRecord, AwardGrantRecord
 from app.schemas import (
+    TokendancePage,
+    TokendanceRow,
     AdminAccountCreate,
     AdminAccountList,
     AdminAccountOut,
@@ -1144,6 +1146,79 @@ def export_users(
         headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )
 
+
+
+USAGE_NOTE = (
+    "待甲方提供数据：观猹开放平台只给「当前 Key 所属用户」的用量，没有按 App URL 聚合的接口；"
+    "拿到导出后按 App URL 补录排名，不在本系统手填消耗（避免两套真相）。"
+)
+
+
+def _tokendance_rows() -> list[TokendanceRow]:
+    """参评作品名单。按报名时间排，方便甲方按批次核对。"""
+    works = [work for work in store.list_works() if work.tokendanceTrack and work.appUrl]
+    works.sort(key=lambda work: (work.createdAt, work.number))
+    return [
+        TokendanceRow(
+            workId=work.workId,
+            number=work.number,
+            title=work.title,
+            author=work.author,
+            authorId=work.authorId,
+            appUrl=work.appUrl or "",
+            modelSlug=work.modelSlug,
+            tokenPay=work.tokenPay,
+            status=work.status,
+            createdAt=work.createdAt,
+        )
+        for work in works
+    ]
+
+
+@router.get(
+    "/admin/tokendance",
+    response_model=Envelope[TokendancePage],
+    summary="观猹赛道名单（参评作品 + 归因地址）",
+)
+def tokendance_page(admin: AdminDep, ctx: CtxDep) -> Envelope[TokendancePage]:
+    limiter.hit("admin", account_id=admin.accountId, ip_hash=ctx.ipHash)
+    rows = _tokendance_rows()
+    return Envelope(data=TokendancePage(items=rows, total=len(rows), usageNote=USAGE_NOTE))
+
+
+@router.get(
+    "/admin/tokendance.csv",
+    summary="导出观猹赛道名单（按 App URL 对账用）",
+)
+def tokendance_csv(admin: AdminDep, ctx: CtxDep) -> Response:
+    limiter.hit("admin", account_id=admin.accountId, ip_hash=ctx.ipHash)
+    rows = _tokendance_rows()
+    buffer = io.StringIO()
+    writer = csv.writer(buffer)
+    _row(writer,
+        ["作品编号", "作品名", "作者", "作者ID", "App URL", "模型", "已接入自检", "作品状态", "报名时间"],
+    )
+    for row in rows:
+        _row(writer,
+            [
+                row.number,
+                row.title,
+                row.author,
+                row.authorId,
+                row.appUrl,
+                row.modelSlug or "",
+                "是" if row.tokenPay else "否",
+                row.status,
+                row.createdAt,
+            ]
+        )
+    _audit(ctx, admin, action="tokendance.export", detail=f"导出 {len(rows)} 件参评作品")
+    filename = f"vibe-2026-tokendance-{iso(now())[:10]}.csv"
+    return Response(
+        content="\ufeff" + buffer.getvalue(),
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
 
 
 @router.get("/admin/events", response_model=Envelope[UserEventPage], summary="用户行为事件流（分析底座）")

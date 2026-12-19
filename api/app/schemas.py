@@ -702,6 +702,27 @@ class AdminWorkPage(BaseModel):
     total: int
 
 
+class TokendanceRow(BaseModel):
+    """观猹赛道名单的一行：与甲方对账、评奖都以这份为准。"""
+
+    workId: str
+    number: str
+    title: str
+    author: str
+    authorId: str
+    appUrl: str = Field(description="归因地址，观猹按它统计调用")
+    modelSlug: str | None = Field(description="作品指定模型")
+    tokenPay: bool = Field(description="创作者自检的「已接入 TokenPay」")
+    status: str = Field(description="作品当前状态，参评作品也可能被停牌")
+    createdAt: str = Field(description="报名时间")
+
+
+class TokendancePage(BaseModel):
+    items: list[TokendanceRow]
+    total: int
+    usageNote: str = Field(description="消耗数据的来源说明：拿不到就写明为什么")
+
+
 class WorkStatusRequest(BaseModel):
     """运营手动改作品状态：只允许在「上架」和「停牌」之间切。
 

@@ -975,6 +975,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/events/{eventId}/admin/tokendance": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 观猹赛道名单（参评作品 + 归因地址） */
+        get: operations["get_tokendance_page"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/events/{eventId}/admin/tokendance.csv": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 导出观猹赛道名单（按 App URL 对账用） */
+        get: operations["get_tokendance_csv"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/events/{eventId}/admin/events": {
         parameters: {
             query?: never;
@@ -2072,6 +2106,12 @@ export interface components {
             /** Requestid */
             requestId?: string;
         };
+        /** Envelope[TokendancePage] */
+        Envelope_TokendancePage_: {
+            data: components["schemas"]["TokendancePage"];
+            /** Requestid */
+            requestId?: string;
+        };
         /** Envelope[UploadResult] */
         Envelope_UploadResult_: {
             data: components["schemas"]["UploadResult"];
@@ -3158,6 +3198,59 @@ export interface components {
             appUrl?: string | null;
             /** Modelslug */
             modelSlug?: string | null;
+        };
+        /** TokendancePage */
+        TokendancePage: {
+            /** Items */
+            items: components["schemas"]["TokendanceRow"][];
+            /** Total */
+            total: number;
+            /**
+             * Usagenote
+             * @description 消耗数据的来源说明：拿不到就写明为什么
+             */
+            usageNote: string;
+        };
+        /**
+         * TokendanceRow
+         * @description 观猹赛道名单的一行：与甲方对账、评奖都以这份为准。
+         */
+        TokendanceRow: {
+            /** Workid */
+            workId: string;
+            /** Number */
+            number: string;
+            /** Title */
+            title: string;
+            /** Author */
+            author: string;
+            /** Authorid */
+            authorId: string;
+            /**
+             * Appurl
+             * @description 归因地址，观猹按它统计调用
+             */
+            appUrl: string;
+            /**
+             * Modelslug
+             * @description 作品指定模型
+             */
+            modelSlug: string | null;
+            /**
+             * Tokenpay
+             * @description 创作者自检的「已接入 TokenPay」
+             */
+            tokenPay: boolean;
+            /**
+             * Status
+             * @description 作品当前状态，参评作品也可能被停牌
+             */
+            status: string;
+            /**
+             * Createdat
+             * @description 报名时间
+             */
+            createdAt: string;
         };
         /** UploadRequest */
         UploadRequest: {
@@ -8621,6 +8714,182 @@ export interface operations {
                 /** @description creator / investor / both / newcomer */
                 identity?: string | null;
             };
+            header?: {
+                "X-Device-Id"?: string | null;
+            };
+            path: {
+                /** @description 活动 id，vibe-2026 */
+                eventId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description 参数或业务规则不通过 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 未登录或登录态失效 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 无权限 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 资源不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 状态冲突（重复投票、锁仓、已收盘等） */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 参数结构不合法（已统一包装，不使用默认 422） */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 操作过于频繁，按 Retry-After 退避 */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    get_tokendance_page: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Device-Id"?: string | null;
+            };
+            path: {
+                /** @description 活动 id，vibe-2026 */
+                eventId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Envelope_TokendancePage_"];
+                };
+            };
+            /** @description 参数或业务规则不通过 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 未登录或登录态失效 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 无权限 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 资源不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 状态冲突（重复投票、锁仓、已收盘等） */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 参数结构不合法（已统一包装，不使用默认 422） */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 操作过于频繁，按 Retry-After 退避 */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    get_tokendance_csv: {
+        parameters: {
+            query?: never;
             header?: {
                 "X-Device-Id"?: string | null;
             };

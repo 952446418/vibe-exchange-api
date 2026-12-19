@@ -62,7 +62,8 @@ type Tab =
   | "audit"
   | "accounts"
   | "mail"
-  | "events";
+  | "events"
+  | "tokendance";
 const tabs: [Tab, string][] = [
   ["review", "作品审核"],
   ["risk", "可疑投票"],
@@ -76,6 +77,7 @@ const tabs: [Tab, string][] = [
   ["accounts", "后台账号"],
   ["mail", "邮件通道"],
   ["events", "行为事件流"],
+  ["tokendance", "观猹赛道"],
 ];
 
 type AdminMe = {
@@ -321,6 +323,7 @@ export function AdminPage() {
         {tab === "accounts" && isOwner && <Accounts selfId={me?.id ?? null} />}
         {tab === "mail" && <MailChannel />}
         {tab === "events" && <Events />}
+        {tab === "tokendance" && <Tokendance />}
         <p className={styles.foot}>
           后台所有写操作都留审计（谁、什么时候、改了什么），可疑投票与封停可恢复；不确定就先去「审计流水」看一眼。
           奖池、结算导出与后台账号只有超级管理员能动。
@@ -2110,6 +2113,101 @@ type RulesCopyData = {
   overridden: boolean;
   defaults: Record<string, unknown>;
 };
+
+
+/** 作品状态 → 人话；名单要能直接给甲方看，不能出现 listed 这种代码值 */
+const WORK_STATUS: Record<string, string> = {
+  pending: "待审",
+  listed: "在架",
+  rejected: "已驳回",
+  halted: "停牌复核",
+};
+
+type TokendanceData = {
+  items: {
+    workId: string;
+    number: string;
+    title: string;
+    author: string;
+    authorId: string;
+    appUrl: string;
+    modelSlug: string | null;
+    tokenPay: boolean;
+    status: string;
+    createdAt: string;
+  }[];
+  total: number;
+  usageNote: string;
+};
+
+/**
+ * 观猹赛道名单：与甲方对账、评奖都以这份为准。
+ *
+ * 消耗数据故意不做成可编辑字段——系统里手填一份、甲方后台又有一份，
+ * 出现两个数就对不清账。拿不到官方导出就明写「待甲方提供」。
+ */
+function Tokendance() {
+  const list = useLoad<TokendanceData>("/admin/tokendance");
+  const [note, setNote] = useState("");
+
+  async function exportCsv() {
+    setNote("");
+    try {
+      await download("/admin/tokendance.csv", "观猹赛道名单.csv");
+      setNote("已下载 CSV");
+    } catch (e) {
+      setNote(e instanceof Error ? e.message : "导出失败");
+    }
+  }
+
+  if (list.error) return <Sect error={list.error} onRetry={list.reload} />;
+  if (!list.data) return <p className={styles.hint}>加载中…</p>;
+  return (
+    <Sect>
+      <p className={styles.hint}>
+        参评作品 {list.data.total} 件。归因地址一址一作、登记后不可改；导出即对账口径。
+      </p>
+      <div className={styles.row}>
+        <button className="btn" onClick={() => void exportCsv()}>
+          导出 CSV
+        </button>
+        {note && <span className={styles.note}>{note}</span>}
+      </div>
+      <p className={styles.hint}>{list.data.usageNote}</p>
+      {!list.data.items.length && <p className={styles.hint}>还没有作品参评观猹专项奖。</p>}
+      {!!list.data.items.length && (
+        <table className={styles.table}>
+          <thead>
+            <tr>
+              <th>编号</th>
+              <th>作品</th>
+              <th>作者</th>
+              <th>App URL</th>
+              <th>模型</th>
+              <th>已接入</th>
+              <th>状态</th>
+              <th>报名时间</th>
+            </tr>
+          </thead>
+          <tbody>
+            {list.data.items.map((row) => (
+              <tr key={row.workId}>
+                <td>{row.number}</td>
+                <td>{row.title}</td>
+                <td>{row.author}</td>
+                <td>{row.appUrl}</td>
+                <td>{row.modelSlug ?? "—"}</td>
+                <td>{row.tokenPay ? "是" : "否"}</td>
+                <td>{WORK_STATUS[row.status] ?? row.status}</td>
+                <td>{row.createdAt}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </Sect>
+  );
+}
 
 type LimitsData = {
   limits: Record<string, number>;

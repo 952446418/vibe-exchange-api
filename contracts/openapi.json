@@ -7750,6 +7750,254 @@
         }
       }
     },
+    "/api/v1/events/{eventId}/admin/tokendance": {
+      "get": {
+        "tags": [
+          "后台"
+        ],
+        "summary": "观猹赛道名单（参评作品 + 归因地址）",
+        "operationId": "get_tokendance_page",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "eventId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": "活动 id，vibe-2026",
+              "title": "Eventid"
+            },
+            "description": "活动 id，vibe-2026"
+          },
+          {
+            "name": "X-Device-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Device-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope_TokendancePage_"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "参数或业务规则不通过",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未登录或登录态失效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "无权限",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "资源不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "状态冲突（重复投票、锁仓、已收盘等）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "参数结构不合法（已统一包装，不使用默认 422）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "操作过于频繁，按 Retry-After 退避",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/events/{eventId}/admin/tokendance.csv": {
+      "get": {
+        "tags": [
+          "后台"
+        ],
+        "summary": "导出观猹赛道名单（按 App URL 对账用）",
+        "operationId": "get_tokendance_csv",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "eventId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": "活动 id，vibe-2026",
+              "title": "Eventid"
+            },
+            "description": "活动 id，vibe-2026"
+          },
+          {
+            "name": "X-Device-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Device-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "description": "参数或业务规则不通过",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未登录或登录态失效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "无权限",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "资源不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "状态冲突（重复投票、锁仓、已收盘等）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "参数结构不合法（已统一包装，不使用默认 422）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "操作过于频繁，按 Retry-After 退避",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/events/{eventId}/admin/events": {
       "get": {
         "tags": [
@@ -12787,6 +13035,22 @@
         ],
         "title": "Envelope[ShareIntentResult]"
       },
+      "Envelope_TokendancePage_": {
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/TokendancePage"
+          },
+          "requestId": {
+            "type": "string",
+            "title": "Requestid"
+          }
+        },
+        "type": "object",
+        "required": [
+          "data"
+        ],
+        "title": "Envelope[TokendancePage]"
+      },
       "Envelope_UploadResult_": {
         "properties": {
           "data": {
@@ -15235,6 +15499,104 @@
         },
         "type": "object",
         "title": "SubmitWorkRequest"
+      },
+      "TokendancePage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/TokendanceRow"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          },
+          "usageNote": {
+            "type": "string",
+            "title": "Usagenote",
+            "description": "消耗数据的来源说明：拿不到就写明为什么"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items",
+          "total",
+          "usageNote"
+        ],
+        "title": "TokendancePage"
+      },
+      "TokendanceRow": {
+        "properties": {
+          "workId": {
+            "type": "string",
+            "title": "Workid"
+          },
+          "number": {
+            "type": "string",
+            "title": "Number"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "author": {
+            "type": "string",
+            "title": "Author"
+          },
+          "authorId": {
+            "type": "string",
+            "title": "Authorid"
+          },
+          "appUrl": {
+            "type": "string",
+            "title": "Appurl",
+            "description": "归因地址，观猹按它统计调用"
+          },
+          "modelSlug": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Modelslug",
+            "description": "作品指定模型"
+          },
+          "tokenPay": {
+            "type": "boolean",
+            "title": "Tokenpay",
+            "description": "创作者自检的「已接入 TokenPay」"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status",
+            "description": "作品当前状态，参评作品也可能被停牌"
+          },
+          "createdAt": {
+            "type": "string",
+            "title": "Createdat",
+            "description": "报名时间"
+          }
+        },
+        "type": "object",
+        "required": [
+          "workId",
+          "number",
+          "title",
+          "author",
+          "authorId",
+          "appUrl",
+          "modelSlug",
+          "tokenPay",
+          "status",
+          "createdAt"
+        ],
+        "title": "TokendanceRow",
+        "description": "观猹赛道名单的一行：与甲方对账、评奖都以这份为准。"
       },
       "UploadRequest": {
         "properties": {
