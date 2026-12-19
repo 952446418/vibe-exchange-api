@@ -813,6 +813,12 @@ class Store:
     def get_work(self, work_id: str) -> WorkRecord | None:
         return self.works.get(work_id)
 
+    def work_by_app_url(self, app_url: str) -> WorkRecord | None:
+        for work in self.works.values():
+            if work.appUrl and work.appUrl == app_url:
+                return work
+        return None
+
     def list_works(self, *, status: str | None = None) -> list[WorkRecord]:
         works = sorted(self.works.values(), key=lambda work: work.number)
         return [work for work in works if not status or work.status == status]
@@ -989,6 +995,8 @@ def public_work(record: WorkRecord) -> Work:
         demoUrl=record.demoUrl,
         videoUrl=record.videoUrl,
         tokenPay=record.tokenPay,
+        tokendanceTrack=record.tokendanceTrack,
+        modelSlug=record.modelSlug,
         author=record.author,
         authorId=record.authorId,
         avatarUrl=record.avatarUrl,
@@ -1000,6 +1008,7 @@ def public_work(record: WorkRecord) -> Work:
 def admin_work(record: WorkRecord) -> WorkAdmin:
     return WorkAdmin(
         **public_work(record).model_dump(),
+        appUrl=record.appUrl,
         rejectReason=record.rejectReason,
         haltedReason=record.haltedReason,
     )

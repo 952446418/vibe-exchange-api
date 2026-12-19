@@ -52,6 +52,9 @@ class Work(BaseModel):
     demoUrl: str
     videoUrl: str | None = None
     tokenPay: bool = False
+    # 观猹专项赛道：参评作品才带模型名，appUrl 属作者内部信息不进公开作品
+    tokendanceTrack: bool = False
+    modelSlug: str | None = None
     author: str
     authorId: str
     avatarUrl: str | None = None
@@ -60,6 +63,7 @@ class Work(BaseModel):
 
 
 class WorkAdmin(Work):
+    appUrl: str | None = Field(default=None, description="TokenPay 归因地址，仅后台可见")
     rejectReason: str | None = None
     haltedReason: str | None = None
 
@@ -89,6 +93,10 @@ class SubmitWorkRequest(BaseModel):
     demoUrl: str = ""
     videoUrl: str | None = None
     tokenPay: bool = False
+    # 观猹专项奖（可选）：参评必填 appUrl + 模型，appUrl 登记后不可改
+    tokendanceTrack: bool = False
+    appUrl: str | None = None
+    modelSlug: str | None = None
 
 
 class EditWorkRequest(BaseModel):
@@ -99,6 +107,9 @@ class EditWorkRequest(BaseModel):
     demoUrl: str | None = None
     videoUrl: str | None = None
     tokenPay: bool | None = None
+    tokendanceTrack: bool | None = None
+    appUrl: str | None = None
+    modelSlug: str | None = None
 
 
 # —— 行情 ——

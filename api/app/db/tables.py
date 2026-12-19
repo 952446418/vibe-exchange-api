@@ -111,6 +111,10 @@ class WorkRow(Base):
     demo_url: Mapped[str] = mapped_column(String(512))
     video_url: Mapped[str | None] = mapped_column(String(512), nullable=True)
     token_pay: Mapped[bool] = mapped_column(Boolean, default=False)
+    # 观猹专项赛道（可选）：app_url 是 TokenPay 归因用的完整地址，作品登记后不再改
+    tokendance_track: Mapped[bool] = mapped_column(Boolean, default=False)
+    app_url: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    model_slug: Mapped[str | None] = mapped_column(String(64), nullable=True)
     author: Mapped[str] = mapped_column(String(64))
     author_id: Mapped[str] = mapped_column(String(64), index=True)
     avatar_url: Mapped[str | None] = mapped_column(String(512), nullable=True)

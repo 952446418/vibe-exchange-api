@@ -12054,6 +12054,39 @@
               }
             ],
             "title": "Tokenpay"
+          },
+          "tokendanceTrack": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tokendancetrack"
+          },
+          "appUrl": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Appurl"
+          },
+          "modelSlug": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Modelslug"
           }
         },
         "type": "object",
@@ -15148,6 +15181,33 @@
             "type": "boolean",
             "title": "Tokenpay",
             "default": false
+          },
+          "tokendanceTrack": {
+            "type": "boolean",
+            "title": "Tokendancetrack",
+            "default": false
+          },
+          "appUrl": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Appurl"
+          },
+          "modelSlug": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Modelslug"
           }
         },
         "type": "object",
@@ -15622,6 +15682,22 @@
             "title": "Tokenpay",
             "default": false
           },
+          "tokendanceTrack": {
+            "type": "boolean",
+            "title": "Tokendancetrack",
+            "default": false
+          },
+          "modelSlug": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Modelslug"
+          },
           "author": {
             "type": "string",
             "title": "Author"
@@ -15729,6 +15805,22 @@
             "title": "Tokenpay",
             "default": false
           },
+          "tokendanceTrack": {
+            "type": "boolean",
+            "title": "Tokendancetrack",
+            "default": false
+          },
+          "modelSlug": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Modelslug"
+          },
           "author": {
             "type": "string",
             "title": "Author"
@@ -15767,6 +15859,18 @@
               }
             ],
             "title": "Createdat"
+          },
+          "appUrl": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Appurl",
+            "description": "TokenPay 归因地址，仅后台可见"
           },
           "rejectReason": {
             "anyOf": [

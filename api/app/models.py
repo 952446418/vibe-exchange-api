@@ -25,6 +25,11 @@ class WorkRecord(BaseModel):
     demoUrl: str
     videoUrl: str | None = None
     tokenPay: bool = False
+    # 观猹（TokenPay）专项赛道：参评作品才需要这两个字段，
+    # appUrl 是 TokenPay 的归因标识（按完整地址匹配），登记后不可修改
+    tokendanceTrack: bool = False
+    appUrl: str | None = None
+    modelSlug: str | None = None
     author: str
     authorId: str
     avatarUrl: str | None = None

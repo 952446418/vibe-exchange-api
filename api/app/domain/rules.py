@@ -69,6 +69,35 @@ def assert_demo_url(url: str) -> None:
         raise invalid("演示地址必须是 http:// 或 https:// 开头的完整链接", "DEMO_URL_INVALID")
 
 
+def assert_app_url(url: str | None) -> None:
+    """观猹 App URL：TokenPay 按完整地址归集调用，所以必须是稳定、唯一的完整地址。
+
+    比演示地址更严一点：不允许带用户名密码、不允许带 #片段——归因是按字符串
+    匹配的，带 # 的地址用户复制时极易少一段，统计会悄悄丢。
+    """
+    raw = str(url or "").strip()
+    if not raw:
+        raise invalid("参评观猹专项奖需要填写 App URL", "APP_URL_MISSING")
+    if len(raw) > 300:
+        raise invalid("App URL 太长（≤300 字符）", "APP_URL_INVALID")
+    parsed = urlparse(raw)
+    if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+        raise invalid("App URL 必须是 http:// 或 https:// 开头的完整地址", "APP_URL_INVALID")
+    if parsed.username or parsed.password:
+        raise invalid("App URL 里不要带账号密码", "APP_URL_INVALID")
+    if parsed.fragment:
+        raise invalid("App URL 不要带 # 片段，复制时容易丢，统计会对不上", "APP_URL_INVALID")
+
+
+def assert_model_slug(model: str | None) -> None:
+    """作品指定的模型名：玩家看到的就是这个，不能空着让人猜。"""
+    raw = str(model or "").strip()
+    if not raw:
+        raise invalid("参评观猹专项奖需要填写作品指定的模型", "MODEL_MISSING")
+    if len(raw) > 64:
+        raise invalid("模型名太长（≤64 字符）", "MODEL_INVALID")
+
+
 def assert_note_amount(amount: int, balance: int) -> None:
     if not isinstance(amount, int) or amount <= 0:
         raise invalid("票数必须是正整数")

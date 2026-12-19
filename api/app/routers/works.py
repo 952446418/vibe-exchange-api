@@ -11,7 +11,12 @@ from fastapi import APIRouter, Depends, Query
 from app.config import event_config
 from app.deps import API_PREFIX, ERROR_RESPONSES, AccountDep, IdempotencyDep, require_event
 from app.domain.clock import iso, now
-from app.domain.rules import assert_demo_url, assert_work_copy
+from app.domain.rules import (
+    assert_app_url,
+    assert_demo_url,
+    assert_model_slug,
+    assert_work_copy,
+)
 from app.errors import conflict, forbidden, invalid, not_found
 from app.models import WorkRecord
 from app.schemas import (
@@ -39,6 +44,34 @@ router = APIRouter(
 
 def _normalize(text: str) -> str:
     return text.lower().replace(" ", "").replace("-", "").replace("　", "")
+
+
+def _tokendance(
+    *,
+    track: bool,
+    app_url: str | None,
+    model_slug: str | None,
+    category: str,
+    own_work_id: str | None = None,
+) -> tuple[bool, str | None, str | None]:
+    """校验观猹赛道的三件套，返回可直接落库的 (参评, appUrl, 模型)。
+
+    不参评就清空两个字段——宁可少存，也别留下「没参评却有归因地址」的脏数据。
+    """
+    if not track:
+        return False, None, None
+    if category == "视频":
+        raise invalid("视频类作品不能参评观猹专项奖：没有可调用的 AI 交互", "TOKENDANCE_VIDEO")
+    assert_app_url(app_url)
+    assert_model_slug(model_slug)
+    url = str(app_url or "").strip()
+    other = store.work_by_app_url(url)
+    if other is not None and other.workId != own_work_id:
+        raise conflict(
+            "这个 App URL 已经被另一件作品登记，同一地址不能重复参赛（消耗会算到一起）",
+            "APP_URL_TAKEN",
+        )
+    return True, url, str(model_slug or "").strip()
 
 
 @router.get("/works", response_model=Envelope[WorkPage], summary="挂牌大厅")
@@ -95,6 +128,12 @@ def create_work(
         raise invalid("作品名太短")
     assert_work_copy(title, payload.description)
     assert_demo_url(payload.demoUrl)
+    track, app_url, model_slug = _tokendance(
+        track=bool(payload.tokendanceTrack),
+        app_url=payload.appUrl,
+        model_slug=payload.modelSlug,
+        category=payload.category or "其他",
+    )
 
     mine = store.count_works(author_id=account.accountId)
     if mine >= event_config.max_works_per_creator:
@@ -112,6 +151,9 @@ def create_work(
         demoUrl=payload.demoUrl.strip(),
         videoUrl=payload.videoUrl,
         tokenPay=payload.tokenPay,
+        tokendanceTrack=track,
+        appUrl=app_url,
+        modelSlug=model_slug,
         author=account.nickname,
         authorId=account.accountId,
         avatarUrl=account.avatarUrl,
@@ -219,6 +261,30 @@ def edit_work(
         record.videoUrl = payload.videoUrl
     if payload.tokenPay is not None:
         record.tokenPay = payload.tokenPay
+
+    # 观猹赛道：appUrl 一旦登记就锁死（TokenPay 按完整地址统计，改地址历史不迁移）
+    if payload.appUrl is not None:
+        incoming = payload.appUrl.strip()
+        if record.appUrl and incoming != record.appUrl:
+            raise conflict(
+                "App URL 登记后不可修改：TokenPay 按完整地址统计消耗，换地址历史数据不会迁移。"
+                "确实要换，请联系运营在后台处理",
+                "APP_URL_LOCKED",
+            )
+    requested_track = (
+        record.tokendanceTrack if payload.tokendanceTrack is None else payload.tokendanceTrack
+    )
+    category = record.category if payload.category is None else payload.category
+    track, app_url, model_slug = _tokendance(
+        track=requested_track,
+        app_url=record.appUrl if payload.appUrl is None else payload.appUrl,
+        model_slug=record.modelSlug if payload.modelSlug is None else payload.modelSlug,
+        category=category,
+        own_work_id=record.workId,
+    )
+    record.tokendanceTrack = track
+    record.appUrl = app_url
+    record.modelSlug = model_slug
 
     # 内容改动后回到待审，防止过审后偷换演示地址
     # 注意：SQL 存储返回的是快照，改字段必须走 put_work 落库（内存实现同一个对象也一样安全）

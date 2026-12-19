@@ -125,24 +125,36 @@ class SqlStore:
             # 后台账号邮箱唯一：应用层也查，但数据库这层兜住并发建号
             "CREATE UNIQUE INDEX IF NOT EXISTS ux_admin_users_email"
             " ON admin_users (LOWER(email))",
+            # 观猹 App URL 全局唯一：TokenPay 按完整地址归集调用，两个作品登记同一个地址
+            # 会让消耗统计串到一起。只对参评作品（非空）生效。
+            "CREATE UNIQUE INDEX IF NOT EXISTS ux_works_app_url ON event_works (app_url)"
+            " WHERE app_url IS NOT NULL",
         ]
-        wanted = {
-            "email": "VARCHAR(190)",
-            "password_hash": "VARCHAR(255)",
-            "password_updated_at": "VARCHAR(40)",
+        wanted: dict[str, dict[str, str]] = {
+            "event_users": {
+                "email": "VARCHAR(190)",
+                "password_hash": "VARCHAR(255)",
+                "password_updated_at": "VARCHAR(40)",
+            },
+            "event_works": {
+                "tokendance_track": "BOOLEAN DEFAULT FALSE",
+                "app_url": "VARCHAR(300)",
+                "model_slug": "VARCHAR(64)",
+            },
         }
         dialect = engine.dialect.name
         with engine.begin() as conn:
-            if dialect == "postgresql":
-                for column, ddl in wanted.items():
-                    conn.execute(
-                        text(f"ALTER TABLE event_users ADD COLUMN IF NOT EXISTS {column} {ddl}")
-                    )
-            else:
-                existing = {row[1] for row in conn.execute(text("PRAGMA table_info(event_users)"))}
-                for column, ddl in wanted.items():
-                    if column not in existing:
-                        conn.execute(text(f"ALTER TABLE event_users ADD COLUMN {column} {ddl}"))
+            for table, columns in wanted.items():
+                if dialect == "postgresql":
+                    for column, ddl in columns.items():
+                        conn.execute(
+                            text(f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS {column} {ddl}")
+                        )
+                else:
+                    existing = {row[1] for row in conn.execute(text(f"PRAGMA table_info({table})"))}
+                    for column, ddl in columns.items():
+                        if column not in existing:
+                            conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {column} {ddl}"))
             for sql in indexes:
                 conn.execute(text(sql))
 
@@ -1315,6 +1327,9 @@ class SqlStore:
                 demo_url=record.demoUrl,
                 video_url=record.videoUrl,
                 token_pay=record.tokenPay,
+                tokendance_track=record.tokendanceTrack,
+                app_url=record.appUrl,
+                model_slug=record.modelSlug,
                 author=record.author,
                 author_id=record.authorId,
                 avatar_url=record.avatarUrl,
@@ -1357,6 +1372,9 @@ class SqlStore:
             demoUrl=row.demo_url,
             videoUrl=row.video_url,
             tokenPay=row.token_pay,
+            tokendanceTrack=bool(row.tokendance_track),
+            appUrl=row.app_url,
+            modelSlug=row.model_slug,
             author=row.author,
             authorId=row.author_id,
             avatarUrl=row.avatar_url,
@@ -1365,6 +1383,12 @@ class SqlStore:
             haltedReason=row.halted_reason,
             createdAt=row.created_at,
         )
+
+    def work_by_app_url(self, app_url: str) -> WorkRecord | None:
+        """按 TokenPay 归因地址找作品：登记前查重，避免两个作品共用一个地址。"""
+        with db_session() as s:
+            row = s.scalar(select(WorkRow).where(WorkRow.app_url == app_url))
+            return self._work(row) if row else None
 
     def get_work(self, work_id: str) -> WorkRecord | None:
         with db_session() as s:

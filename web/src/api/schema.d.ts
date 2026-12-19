@@ -1803,6 +1803,12 @@ export interface components {
             videoUrl?: string | null;
             /** Tokenpay */
             tokenPay?: boolean | null;
+            /** Tokendancetrack */
+            tokendanceTrack?: boolean | null;
+            /** Appurl */
+            appUrl?: string | null;
+            /** Modelslug */
+            modelSlug?: string | null;
         };
         /** EditWorkResult */
         EditWorkResult: {
@@ -3136,6 +3142,15 @@ export interface components {
              * @default false
              */
             tokenPay: boolean;
+            /**
+             * Tokendancetrack
+             * @default false
+             */
+            tokendanceTrack: boolean;
+            /** Appurl */
+            appUrl?: string | null;
+            /** Modelslug */
+            modelSlug?: string | null;
         };
         /** UploadRequest */
         UploadRequest: {
@@ -3338,6 +3353,13 @@ export interface components {
              * @default false
              */
             tokenPay: boolean;
+            /**
+             * Tokendancetrack
+             * @default false
+             */
+            tokendanceTrack: boolean;
+            /** Modelslug */
+            modelSlug?: string | null;
             /** Author */
             author: string;
             /** Authorid */
@@ -3378,6 +3400,13 @@ export interface components {
              * @default false
              */
             tokenPay: boolean;
+            /**
+             * Tokendancetrack
+             * @default false
+             */
+            tokendanceTrack: boolean;
+            /** Modelslug */
+            modelSlug?: string | null;
             /** Author */
             author: string;
             /** Authorid */
@@ -3391,6 +3420,11 @@ export interface components {
             status: "pending" | "listed" | "paused";
             /** Createdat */
             createdAt?: string | null;
+            /**
+             * Appurl
+             * @description TokenPay 归因地址，仅后台可见
+             */
+            appUrl?: string | null;
             /** Rejectreason */
             rejectReason?: string | null;
             /** Haltedreason */
