@@ -200,6 +200,9 @@ def my_works(account: AccountDep) -> Envelope[list[MyWork]]:
                 ),
                 createdAt=work.createdAt,
                 coverUrl=work.coverUrl,
+                tokendanceTrack=work.tokendanceTrack,
+                appUrl=work.appUrl,
+                modelSlug=work.modelSlug,
             )
             for work in rows
         ]

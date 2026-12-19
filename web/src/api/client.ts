@@ -203,6 +203,14 @@ export const api = {
     browserDemo ? Promise.resolve(browserDemo.tokendanceUnbind() as components["schemas"]["TokendanceKeyView"]) : unwrap(
       client.DELETE(`${base}/tokendance/key`, { params: { path } }),
     ),
+  tokendanceCheck: (workId: string): Promise<components["schemas"]["TokendanceCheckOut"]> => {
+    if (browserDemo) throw new Error("演示模式不支持投稿自检");
+    return unwrap(
+      client.POST(`${base}/works/{workId}/tokendance/check`, {
+        params: { path: { ...path, workId } },
+      }),
+    );
+  },
   editWork: (workId: string, body: { title?: string; description?: string; category?: string }) =>
     browserDemo ? Promise.resolve(browserDemo.editWork(workId, body)) : unwrap(
       client.PUT(`${base}/works/{workId}`, {

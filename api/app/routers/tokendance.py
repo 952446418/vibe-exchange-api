@@ -18,12 +18,14 @@ import json
 import time
 import uuid
 from datetime import timedelta
-from typing import Any
+from typing import Annotated, Any
+from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, Query
 from fastapi.responses import RedirectResponse
 
-from app.deps import API_PREFIX, ERROR_RESPONSES, AccountDep, require_event
+from app.deps import API_PREFIX, ERROR_RESPONSES, AccountDep, current_identity, require_event
+from app.domain import linkcheck
 from app.domain import tokendance as td
 from app.domain.clock import iso, now
 from app.errors import ApiError, conflict, forbidden, invalid
@@ -37,6 +39,8 @@ from app.schemas import (
     Envelope,
     TokendanceAuthOut,
     TokendanceBindIn,
+    TokendanceCheckItem,
+    TokendanceCheckOut,
     TokendanceClaimResult,
     TokendanceClaimState,
     TokendanceKeyView,
@@ -522,3 +526,151 @@ def unbind(account: AccountDep) -> Envelope[TokendanceKeyView]:
     store.drop_tokendance_key(account.accountId)
     _audit("tokendance.unbind", account.accountId, "-", "解绑观猹 Key")
     return Envelope(data=TokendanceKeyView())
+
+
+def _host(url: str | None) -> str:
+    host = (urlsplit(str(url or "").strip()).hostname or "").lower()
+    return host[4:] if host.startswith("www.") else host
+
+
+@router.post(
+    "/works/{workId}/tokendance/check",
+    response_model=Envelope[TokendanceCheckOut],
+    summary="观猹投稿自检（地址可达 / 同域 / 模型在目录内 / 模型有权限）",
+)
+def check_work(
+    workId: str,
+    identity: Annotated[tuple[Any, bool], Depends(current_identity)],
+) -> Envelope[TokendanceCheckOut]:
+    """作者（或运营）点一下，逐项告诉作者「哪里不对」。
+
+    为什么不在投稿时同步跑：探第三方站点会拖慢提交，试调模型还要花作者的钱。
+    这里只做「按需点一下」，而且试调上限 `max_tokens=1`。
+    """
+    account, is_admin = identity
+    work = store.get_work(workId)
+    if work is None:
+        raise not_found("作品不存在")
+    if not is_admin and work.authorId != account.accountId:
+        raise forbidden("只能自检自己的作品")
+
+    items: list[TokendanceCheckItem] = []
+
+    if not work.tokendanceTrack or not work.appUrl:
+        items.append(
+            TokendanceCheckItem(
+                key="track",
+                label="已报名观猹赛道",
+                ok=False,
+                detail="这件作品还没勾选观猹赛道；改稿时补上 App URL 与模型即可",
+            )
+        )
+        return Envelope(data=TokendanceCheckOut(workId=workId, ok=False, items=items))
+
+    items.append(TokendanceCheckItem(key="track", label="已报名观猹赛道", ok=True))
+
+    # 1) 同域：TokenPay 按完整地址归集，演示页和 App 不同域通常意味着地址填错
+    same = _host(work.appUrl) == _host(work.demoUrl)
+    items.append(
+        TokendanceCheckItem(
+            key="same_domain",
+            label="App URL 与演示地址同域",
+            ok=same,
+            blocking=False,
+            detail=None
+            if same
+            else f"演示地址在 {_host(work.demoUrl) or '未知域名'}，App URL 在 {_host(work.appUrl)}；"
+            "如果这是两个不同站点可以忽略，但消耗只会记在 App URL 上",
+        )
+    )
+
+    # 2) 地址可达（复用审核用的 SSRF 防护探测）
+    probe = linkcheck.check(work.appUrl)
+    items.append(
+        TokendanceCheckItem(
+            key="reachable",
+            label="App URL 能打开",
+            ok=bool(probe.get("ok")),
+            detail=None
+            if probe.get("ok")
+            else f"探测失败：{probe.get('error') or '站点没有正常响应（需要 2xx/3xx）'}",
+        )
+    )
+
+    # 3) 模型：目录校验 + 用作者自己的 Key 试调（未绑定就跳过，不阻断）
+    record = store.tokendance_key(work.authorId)
+    if record is None or record.status != "active":
+        items.append(
+            TokendanceCheckItem(
+                key="model",
+                label="模型可用",
+                ok=True,
+                blocking=False,
+                detail="还没绑定观猹 Key，绑定后可以再点一次，我们会用你的 Key 试调一次确认权限",
+            )
+        )
+        return Envelope(
+            data=TokendanceCheckOut(
+                workId=workId,
+                ok=all(item.ok for item in items if item.blocking),
+                items=items,
+            )
+        )
+
+    slug = str(work.modelSlug or "").strip()
+    try:
+        key = secretbox.decrypt(record.keyEnc)
+    except ValueError:
+        items.append(
+            TokendanceCheckItem(
+                key="model",
+                label="模型可用",
+                ok=False,
+                detail="本地 Key 密文解不开（可能是加密密钥变过），请解绑后重新绑定",
+            )
+        )
+        return Envelope(data=TokendanceCheckOut(workId=workId, ok=False, items=items))
+
+    try:
+        listed = slug in td.model_ids(key)
+        if not listed:
+            items.append(
+                TokendanceCheckItem(
+                    key="model",
+                    label="模型名在观猹目录里",
+                    ok=False,
+                    detail=f"观猹模型目录里没有 `{slug}`，请按控制台里的模型 ID 原样填写",
+                )
+            )
+        else:
+            items.append(TokendanceCheckItem(key="model", label="模型名在观猹目录里", ok=True))
+            allowed = td.probe_model(key, slug, app_url=work.appUrl)
+            items.append(
+                TokendanceCheckItem(
+                    key="model_allowed",
+                    label="你的 Key 有该模型权限",
+                    ok=allowed,
+                    detail=None
+                    if allowed
+                    else f"试调返回无权限：请在观猹控制台给这把 Key 开通 `{slug}`，或改用一个有权限的模型",
+                )
+            )
+    except td.TokendanceError as exc:
+        # 429 / 网络问题不算作者写错，标成非阻断提示
+        items.append(
+            TokendanceCheckItem(
+                key="model",
+                label="模型可用",
+                ok=True,
+                blocking=False,
+                detail=f"暂时没法向观猹确认（{exc.message}），稍后再点一次",
+            )
+        )
+
+    return Envelope(
+        data=TokendanceCheckOut(
+            workId=workId,
+            ok=all(item.ok for item in items if item.blocking),
+            items=items,
+        )
+    )

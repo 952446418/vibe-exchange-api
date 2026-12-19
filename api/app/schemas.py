@@ -565,6 +565,10 @@ class MyWork(BaseModel):
     investors: int = 0
     createdAt: str
     coverUrl: str | None = None
+    # 观猹赛道：决定「我的作品」里要不要给自检入口
+    tokendanceTrack: bool = False
+    appUrl: str | None = None
+    modelSlug: str | None = None
 
 
 class WorkReport(BaseModel):
@@ -1095,3 +1099,19 @@ class TokendanceRefreshResult(BaseModel):
     failed: int
     skipped: int
     refreshedAt: str
+
+
+class TokendanceCheckItem(BaseModel):
+    """投稿自检的一项。`blocking=False` 只提示不拦（比如演示地址与 App URL 不同域）。"""
+
+    key: str
+    label: str
+    ok: bool
+    detail: str | None = None
+    blocking: bool = True
+
+
+class TokendanceCheckOut(BaseModel):
+    workId: str
+    ok: bool
+    items: list[TokendanceCheckItem]

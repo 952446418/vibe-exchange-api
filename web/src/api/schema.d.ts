@@ -616,6 +616,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/events/{eventId}/works/{workId}/tokendance/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 观猹投稿自检（地址可达 / 同域 / 模型在目录内 / 模型有权限）
+         * @description 作者（或运营）点一下，逐项告诉作者「哪里不对」。
+         *
+         *     为什么不在投稿时同步跑：探第三方站点会拖慢提交，试调模型还要花作者的钱。
+         *     这里只做「按需点一下」，而且试调上限 `max_tokens=1`。
+         */
+        post: operations["post_check_work"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/events/{eventId}/admin/session": {
         parameters: {
             query?: never;
@@ -2299,6 +2322,12 @@ export interface components {
             /** Requestid */
             requestId?: string;
         };
+        /** Envelope[TokendanceCheckOut] */
+        Envelope_TokendanceCheckOut_: {
+            data: components["schemas"]["TokendanceCheckOut"];
+            /** Requestid */
+            requestId?: string;
+        };
         /** Envelope[TokendanceClaimResult] */
         Envelope_TokendanceClaimResult_: {
             data: components["schemas"]["TokendanceClaimResult"];
@@ -2972,6 +3001,15 @@ export interface components {
             createdAt: string;
             /** Coverurl */
             coverUrl?: string | null;
+            /**
+             * Tokendancetrack
+             * @default false
+             */
+            tokendanceTrack: boolean;
+            /** Appurl */
+            appUrl?: string | null;
+            /** Modelslug */
+            modelSlug?: string | null;
         };
         /**
          * PasswordResetSent
@@ -3452,6 +3490,34 @@ export interface components {
             code: string;
             /** State */
             state?: string | null;
+        };
+        /**
+         * TokendanceCheckItem
+         * @description 投稿自检的一项。`blocking=False` 只提示不拦（比如演示地址与 App URL 不同域）。
+         */
+        TokendanceCheckItem: {
+            /** Key */
+            key: string;
+            /** Label */
+            label: string;
+            /** Ok */
+            ok: boolean;
+            /** Detail */
+            detail?: string | null;
+            /**
+             * Blocking
+             * @default true
+             */
+            blocking: boolean;
+        };
+        /** TokendanceCheckOut */
+        TokendanceCheckOut: {
+            /** Workid */
+            workId: string;
+            /** Ok */
+            ok: boolean;
+            /** Items */
+            items: components["schemas"]["TokendanceCheckItem"][];
         };
         /** TokendanceClaimResult */
         TokendanceClaimResult: {
@@ -7295,6 +7361,95 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Envelope_TokendanceKeyView_"];
+                };
+            };
+            /** @description 参数或业务规则不通过 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 未登录或登录态失效 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 无权限 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 资源不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 状态冲突（重复投票、锁仓、已收盘等） */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 参数结构不合法（已统一包装，不使用默认 422） */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 操作过于频繁，按 Retry-After 退避 */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    post_check_work: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Device-Id"?: string | null;
+            };
+            path: {
+                workId: string;
+                /** @description 活动 id，vibe-2026 */
+                eventId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Envelope_TokendanceCheckOut_"];
                 };
             };
             /** @description 参数或业务规则不通过 */

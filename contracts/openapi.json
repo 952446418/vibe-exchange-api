@@ -4719,6 +4719,141 @@
         }
       }
     },
+    "/api/v1/events/{eventId}/works/{workId}/tokendance/check": {
+      "post": {
+        "tags": [
+          "观猹"
+        ],
+        "summary": "观猹投稿自检（地址可达 / 同域 / 模型在目录内 / 模型有权限）",
+        "description": "作者（或运营）点一下，逐项告诉作者「哪里不对」。\n\n为什么不在投稿时同步跑：探第三方站点会拖慢提交，试调模型还要花作者的钱。\n这里只做「按需点一下」，而且试调上限 `max_tokens=1`。",
+        "operationId": "post_check_work",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "workId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Workid"
+            }
+          },
+          {
+            "name": "eventId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": "活动 id，vibe-2026",
+              "title": "Eventid"
+            },
+            "description": "活动 id，vibe-2026"
+          },
+          {
+            "name": "X-Device-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Device-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope_TokendanceCheckOut_"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "参数或业务规则不通过",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未登录或登录态失效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "无权限",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "资源不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "状态冲突（重复投票、锁仓、已收盘等）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "参数结构不合法（已统一包装，不使用默认 422）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "操作过于频繁，按 Retry-After 退避",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/events/{eventId}/admin/session": {
       "post": {
         "tags": [
@@ -14534,6 +14669,22 @@
         ],
         "title": "Envelope[TokendanceAuthOut]"
       },
+      "Envelope_TokendanceCheckOut_": {
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/TokendanceCheckOut"
+          },
+          "requestId": {
+            "type": "string",
+            "title": "Requestid"
+          }
+        },
+        "type": "object",
+        "required": [
+          "data"
+        ],
+        "title": "Envelope[TokendanceCheckOut]"
+      },
       "Envelope_TokendanceClaimResult_": {
         "properties": {
           "data": {
@@ -16041,6 +16192,33 @@
               }
             ],
             "title": "Coverurl"
+          },
+          "tokendanceTrack": {
+            "type": "boolean",
+            "title": "Tokendancetrack",
+            "default": false
+          },
+          "appUrl": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Appurl"
+          },
+          "modelSlug": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Modelslug"
           }
         },
         "type": "object",
@@ -17164,6 +17342,72 @@
           "code"
         ],
         "title": "TokendanceBindIn"
+      },
+      "TokendanceCheckItem": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "title": "Key"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "ok": {
+            "type": "boolean",
+            "title": "Ok"
+          },
+          "detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detail"
+          },
+          "blocking": {
+            "type": "boolean",
+            "title": "Blocking",
+            "default": true
+          }
+        },
+        "type": "object",
+        "required": [
+          "key",
+          "label",
+          "ok"
+        ],
+        "title": "TokendanceCheckItem",
+        "description": "投稿自检的一项。`blocking=False` 只提示不拦（比如演示地址与 App URL 不同域）。"
+      },
+      "TokendanceCheckOut": {
+        "properties": {
+          "workId": {
+            "type": "string",
+            "title": "Workid"
+          },
+          "ok": {
+            "type": "boolean",
+            "title": "Ok"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/TokendanceCheckItem"
+            },
+            "type": "array",
+            "title": "Items"
+          }
+        },
+        "type": "object",
+        "required": [
+          "workId",
+          "ok",
+          "items"
+        ],
+        "title": "TokendanceCheckOut"
       },
       "TokendanceClaimResult": {
         "properties": {

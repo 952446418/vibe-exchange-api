@@ -613,6 +613,17 @@ function MyWorkRow({ work, onSaved }: { work: MyWork; onSaved: () => void }) {
           ? `${styles.tag} ${styles.listed}`
           : styles.tag;
 
+  // 观猹投稿自检：只在参评作品上出现，点一次逐项看哪里不对
+  const [check, setCheck] = useState<{
+    ok: boolean;
+    items: { key: string; label: string; ok: boolean; detail?: string | null; blocking: boolean }[];
+  } | null>(null);
+  const runCheck = useMutation({
+    mutationFn: () => api.tokendanceCheck(work.workId),
+    onSuccess: (data) => setCheck(data),
+    onError: (e: Error) => setNote(e.message),
+  });
+
   return (
     <li>
       <div className={styles.row}>
@@ -658,7 +669,24 @@ function MyWorkRow({ work, onSaved }: { work: MyWork; onSaved: () => void }) {
           <button className="btn alt" onClick={() => setEditing(true)}>
             {work.reviewStatus === "rejected" ? "改稿重提" : "编辑作品"}
           </button>
+          <button
+            className="btn alt"
+            disabled={runCheck.isPending}
+            onClick={() => runCheck.mutate()}
+          >
+            {runCheck.isPending ? "自检中…" : "观猹自检"}
+          </button>
         </div>
+      )}
+      {check && (
+        <ul className={styles.hint}>
+          {check.items.map((item) => (
+            <li key={item.key}>
+              {item.ok ? "✓" : item.blocking ? "✗" : "!"} {item.label}
+              {item.detail ? ` — ${item.detail}` : ""}
+            </li>
+          ))}
+        </ul>
       )}
       {note && <small>{note}</small>}
     </li>
