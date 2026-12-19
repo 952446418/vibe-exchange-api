@@ -181,6 +181,27 @@ export const browserDemo = {
       ],
     };
   },
+  // 纯浏览器演示里没有观猹账号，返回"未绑定"的形状即可，别让卡片白屏
+  tokendanceStatus() {
+    return {
+      enabled: false,
+      key: { bound: false },
+      usage: { window: "7d", calls: 0, cost: 0, models: [], appUrls: [] },
+      claim: { eligible: false, reason: "why_not" },
+    };
+  },
+  tokendanceAuthorize() {
+    throw new Error("演示模式不支持观猹授权，请用真实环境");
+  },
+  tokendanceBind(_body?: unknown) {
+    throw new Error("演示模式不支持绑定观猹 Key");
+  },
+  tokendanceClaim() {
+    throw new Error("演示模式不支持领取，请用真实环境");
+  },
+  tokendanceUnbind() {
+    return { bound: false };
+  },
   myWorks() {
     return [];
   },

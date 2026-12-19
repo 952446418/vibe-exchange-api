@@ -60,6 +60,58 @@ export function MePage() {
     retry: false,
   });
 
+  // 观猹（TokenDance）账户：绑自己的 Key，看自己的 token，领 ¥58
+  const tdStatus = useQuery({
+    queryKey: ["tokendance"],
+    queryFn: api.tokendanceStatus,
+    enabled: signedIn,
+    retry: false,
+  });
+  const [tdCode, setTdCode] = useState("");
+  const [tdState, setTdState] = useState("");
+  const [tdNote, setTdNote] = useState("");
+  const [tdClaim, setTdClaim] = useState("");
+  const authorize = useMutation({
+    mutationFn: () => api.tokendanceAuthorize("auto"),
+    onSuccess: (data) => {
+      setTdState(data.state);
+      if (data.mode === "callback") {
+        window.location.href = data.authUrl;
+        return;
+      }
+      // 没有 HTTPS 回调时走 headless：新标签打开授权页，让用户把 Key 粘回来
+      window.open(data.authUrl, "_blank", "noopener,noreferrer");
+      setTdNote("已在新标签打开观猹授权页。授权完成后，把页面上给你的 Key 整段粘贴到下面。");
+    },
+    onError: (e: Error) => setTdNote(e.message),
+  });
+  const bind = useMutation({
+    mutationFn: () => api.tokendanceBind({ code: tdCode.trim(), state: tdState || undefined }),
+    onSuccess: () => {
+      setTdCode("");
+      setTdState("");
+      setTdNote("绑定成功。这把 Key 只存在服务器加密库里，页面以后只显示后四位。");
+      void cache.invalidateQueries({ queryKey: ["tokendance"] });
+    },
+    onError: (e: Error) => setTdNote(e.message),
+  });
+  const unbind = useMutation({
+    mutationFn: api.tokendanceUnbind,
+    onSuccess: () => {
+      setTdNote("已解绑。建议同时去观猹控制台把这把 Key 删掉，官方没有代删接口。");
+      void cache.invalidateQueries({ queryKey: ["tokendance"] });
+    },
+    onError: (e: Error) => setTdNote(e.message),
+  });
+  const redeem = useMutation({
+    mutationFn: api.tokendanceClaim,
+    onSuccess: (data) => {
+      setTdClaim(`${data.message} 当前余额 ¥${data.balance.toFixed(2)}`);
+      void cache.invalidateQueries({ queryKey: ["tokendance"] });
+    },
+    onError: (e: Error) => setTdClaim(e.message),
+  });
+
   // 登录账号的凭据状态：决定显示「设置密码」还是「修改密码」
   useEffect(() => {
     if (!signedIn) {
@@ -253,6 +305,120 @@ export function MePage() {
               </button>
             </form>
             {emailNote && <p className={styles.hint}>{emailNote}</p>}
+          </section>
+
+          <section className="panel" aria-label="观猹账户">
+            <div className={styles.heading}>
+              <h2>观猹账户</h2>
+              <small>绑定你自己的观猹 Key，token 用量和 ¥58 都算在你名下</small>
+            </div>
+            {tdStatus.isLoading ? (
+              <p className={styles.hint}>读取中…</p>
+            ) : !tdStatus.data?.enabled ? (
+              <p className={styles.hint}>观猹通道暂未开启，稍后再来。</p>
+            ) : !tdStatus.data.key.bound ? (
+              <>
+                <p className={styles.hint}>
+                  观猹没有统一登录，所以这里是「授权一把 Key」：去观猹授权一次，
+                  我们拿到一把只属于你的 Key，之后就能查到你自己的余额与消耗，也能把奖品（¥58）兑进你账户。
+                  我们只保存这把 Key 的加密副本，页面永远只显示后四位。
+                </p>
+                <div className={styles.actions}>
+                  <button
+                    className="btn"
+                    disabled={authorize.isPending}
+                    onClick={() => authorize.mutate()}
+                  >
+                    {authorize.isPending ? "生成授权链接…" : "去观猹授权"}
+                  </button>
+                </div>
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    if (!tdCode.trim()) return;
+                    bind.mutate();
+                  }}
+                  className={styles.accountForm}
+                >
+                  <input
+                    type="text"
+                    placeholder={tdState ? "粘贴观猹给你的 Key（sk-…）" : "先点上面的授权，再回来粘贴 Key"}
+                    value={tdCode}
+                    onChange={(e) => setTdCode(e.target.value)}
+                    autoComplete="off"
+                  />
+                  <button className="btn alt" type="submit" disabled={bind.isPending || !tdCode.trim()}>
+                    {bind.isPending ? "绑定中…" : "绑定"}
+                  </button>
+                </form>
+                {tdNote && <p className={styles.hint}>{tdNote}</p>}
+              </>
+            ) : (
+              <>
+                <div>
+                  <label>Key</label>
+                  <b>{tdStatus.data.key.keyMasked}</b>
+                  {tdStatus.data.key.keyName && <small>（{tdStatus.data.key.keyName}）</small>}
+                </div>
+                <div>
+                  <label>余额</label>
+                  <strong>{tdStatus.data.key.balance == null ? "—" : `¥${tdStatus.data.key.balance.toFixed(2)}`}</strong>
+                  <small>
+                    累计充值 ¥{(tdStatus.data.key.credits ?? 0).toFixed(2)} · 已用 ¥
+                    {(tdStatus.data.key.creditsUsed ?? 0).toFixed(2)}
+                  </small>
+                </div>
+                <div>
+                  <label>近 7 天</label>
+                  <strong>{tdStatus.data.usage.calls} 次调用</strong>
+                  <small>消耗 ¥{tdStatus.data.usage.cost.toFixed(2)}</small>
+                </div>
+                {tdStatus.data.usage.models.length > 0 && (
+                  <p className={styles.hint}>
+                    模型：
+                    {tdStatus.data.usage.models
+                      .slice(0, 5)
+                      .map((m) => `${String(m.model)}×${String(m.calls)}`)
+                      .join("　")}
+                  </p>
+                )}
+                {tdStatus.data.usage.appUrls.length > 0 && (
+                  <p className={styles.hint}>
+                    调用来源：
+                    {tdStatus.data.usage.appUrls
+                      .slice(0, 3)
+                      .map((a) => `${String(a.appUrl)}×${String(a.calls)}`)
+                      .join("　")}
+                  </p>
+                )}
+                {tdStatus.data.usage.lastCallAt && (
+                  <p className={styles.hint}>最后调用：{tdStatus.data.usage.lastCallAt}</p>
+                )}
+                <div className={styles.actions}>
+                  <button
+                    className="btn alt"
+                    disabled={redeem.isPending || !tdStatus.data.claim.eligible}
+                    onClick={() => redeem.mutate()}
+                  >
+                    {redeem.isPending
+                      ? "领取中…"
+                      : tdStatus.data.claim.eligible
+                        ? "领取观猹赛道 ¥58"
+                        : tdStatus.data.claim.reason === "already_redeemed"
+                          ? "已经领过了"
+                          : "提交观猹赛道作品后可领"}
+                  </button>
+                  <button
+                    className="btn alt"
+                    disabled={unbind.isPending}
+                    onClick={() => unbind.mutate()}
+                  >
+                    {unbind.isPending ? "解绑中…" : "解绑"}
+                  </button>
+                </div>
+                {tdClaim && <p className={styles.hint}>{tdClaim}</p>}
+              </>
+            )}
           </section>
 
           <section className={`panel ${styles.share}`} aria-label="分享领票">

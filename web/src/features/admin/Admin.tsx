@@ -63,7 +63,9 @@ type Tab =
   | "accounts"
   | "mail"
   | "events"
-  | "tokendance";
+  | "tokendance"
+  | "tdusers"
+  | "tdcodes";
 const tabs: [Tab, string][] = [
   ["review", "作品审核"],
   ["risk", "可疑投票"],
@@ -78,6 +80,8 @@ const tabs: [Tab, string][] = [
   ["mail", "邮件通道"],
   ["events", "行为事件流"],
   ["tokendance", "观猹赛道"],
+  ["tdusers", "观猹用户"],
+  ["tdcodes", "兑换码池"],
 ];
 
 type AdminMe = {
@@ -324,6 +328,8 @@ export function AdminPage() {
         {tab === "mail" && <MailChannel />}
         {tab === "events" && <Events />}
         {tab === "tokendance" && <Tokendance />}
+        {tab === "tdusers" && <TokendanceUsers />}
+        {tab === "tdcodes" && <TokendanceCodes />}
         <p className={styles.foot}>
           后台所有写操作都留审计（谁、什么时候、改了什么），可疑投票与封停可恢复；不确定就先去「审计流水」看一眼。
           奖池、结算导出与后台账号只有超级管理员能动。
@@ -2200,6 +2206,286 @@ function Tokendance() {
                 <td>{row.tokenPay ? "是" : "否"}</td>
                 <td>{WORK_STATUS[row.status] ?? row.status}</td>
                 <td>{row.createdAt}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </Sect>
+  );
+}
+
+type TdUserRow = {
+  accountId: string;
+  nickname: string;
+  email?: string | null;
+  bound: boolean;
+  userId?: string | null;
+  keyStatus?: "active" | "invalid" | null;
+  balance?: number | null;
+  calls7d: number;
+  cost7d: number;
+  lastCallAt?: string | null;
+  checkedAt?: string | null;
+  hasTrackWork: boolean;
+};
+type TdUsersData = {
+  items: TdUserRow[];
+  total: number;
+  refreshedAt?: string | null;
+  usageNote: string;
+};
+type TdRefresh = { refreshed: number; failed: number; skipped: number; refreshedAt: string };
+
+/** 观猹用户：全部用户一屏，已绑定的带余额与近 7 天消耗，未绑定的明确标"无数据"。 */
+function TokendanceUsers() {
+  const [only, setOnly] = useState("all");
+  const list = useLoad<TdUsersData>(`/admin/tokendance/users?only=${only}`, [only]);
+  const [note, setNote] = useState("");
+
+  async function refresh(accountId?: string) {
+    setNote("");
+    try {
+      const result = await call<TdRefresh>("/admin/tokendance/refresh", {
+        method: "POST",
+        body: JSON.stringify(accountId ? { accountId } : { limit: 20 }),
+      });
+      setNote(
+        `刷新完成：成功 ${result.refreshed}，失败 ${result.failed}，跳过 ${result.skipped}（${result.refreshedAt}）`,
+      );
+      list.reload();
+    } catch (e) {
+      setNote(e instanceof Error ? e.message : "刷新失败");
+    }
+  }
+
+  return (
+    <Sect>
+      <p className={styles.hint}>
+        共 {list.data?.total ?? 0} 个账号。观猹官方没有平台级接口，这里的数字是用每个人的 Key
+        逐个拉回来的快照，未绑定的人没有数据（不是 0）。
+      </p>
+      <div className={styles.row}>
+        <select value={only} onChange={(e) => setOnly(e.target.value)}>
+          <option value="all">全部用户</option>
+          <option value="bound">只看已绑定</option>
+          <option value="unbound">只看未绑定</option>
+          <option value="invalid">只看 Key 失效</option>
+          <option value="track">只看参赛者</option>
+        </select>
+        <button className="btn" onClick={() => void refresh()}>
+          刷新前 20 个
+        </button>
+        {list.data?.refreshedAt && (
+          <span className={styles.note}>最近刷新 {list.data.refreshedAt}</span>
+        )}
+      </div>
+      {note && <p className={styles.note}>{note}</p>}
+      {list.error && <p className={styles.note}>{list.error}</p>}
+      {!list.data && <p className={styles.hint}>加载中…</p>}
+      {list.data && !list.data.items.length && <p className={styles.hint}>这个筛选下没有账号。</p>}
+      {!!list.data?.items.length && (
+        <table className={styles.table}>
+          <thead>
+            <tr>
+              <th>账号</th>
+              <th>昵称</th>
+              <th>邮箱</th>
+              <th>观猹</th>
+              <th>余额</th>
+              <th>近 7 天调用</th>
+              <th>近 7 天消耗</th>
+              <th>最后调用</th>
+              <th>赛道</th>
+              <th />
+            </tr>
+          </thead>
+          <tbody>
+            {list.data.items.map((row) => (
+              <tr key={row.accountId}>
+                <td>{row.accountId}</td>
+                <td>{row.nickname}</td>
+                <td>{row.email ?? "—"}</td>
+                <td>
+                  {row.bound
+                    ? row.keyStatus === "invalid"
+                      ? "Key 已失效"
+                      : `已绑定 ${row.userId?.slice(-6) ?? ""}`
+                    : "未绑定"}
+                </td>
+                <td>{row.balance == null ? "—" : `¥${row.balance.toFixed(2)}`}</td>
+                <td>{row.bound ? row.calls7d : "—"}</td>
+                <td>{row.bound ? `¥${row.cost7d.toFixed(2)}` : "—"}</td>
+                <td>{row.lastCallAt ?? "—"}</td>
+                <td>{row.hasTrackWork ? "参赛" : "—"}</td>
+                <td>
+                  {row.bound && (
+                    <button className="btn alt" onClick={() => void refresh(row.accountId)}>
+                      刷新
+                    </button>
+                  )}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      {list.data && <p className={styles.hint}>{list.data.usageNote}</p>}
+    </Sect>
+  );
+}
+
+type TdCodeRow = {
+  code: string;
+  faceValue: number;
+  batch: string;
+  status: string;
+  accountId?: string | null;
+  credits?: number | null;
+  note?: string | null;
+  createdAt: string;
+  claimedAt?: string | null;
+  redeemedAt?: string | null;
+};
+type TdCodesData = { stats: Record<string, number>; items: TdCodeRow[] };
+type TdImport = { added: number; duplicate: number; received: number; stats: Record<string, number> };
+
+const CODE_STATUS: Record<string, string> = {
+  unused: "未发放",
+  claimed: "已领取",
+  redeemed: "已到账",
+  invalid: "码无效",
+  pending: "待确认",
+};
+
+/** 兑换码池：观猹给码 → 入库 → 参赛者在个人中心自助领 → 我们服务端代兑。 */
+function TokendanceCodes() {
+  const [status, setStatus] = useState("");
+  const list = useLoad<TdCodesData>(
+    `/admin/tokendance/codes${status ? `?status=${status}` : ""}`,
+    [status],
+  );
+  const [text, setText] = useState("");
+  const [batch, setBatch] = useState("");
+  const [face, setFace] = useState(58);
+  const [note, setNote] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  async function importCodes() {
+    setBusy(true);
+    setNote("");
+    try {
+      const result = await call<TdImport>("/admin/tokendance/codes/import", {
+        method: "POST",
+        body: JSON.stringify({ text, batch: batch || "default", faceValue: face }),
+      });
+      setNote(
+        `导入完成：新增 ${result.added}，重复 ${result.duplicate}，共收到 ${result.received} 行`,
+      );
+      setText("");
+      list.reload();
+    } catch (e) {
+      setNote(e instanceof Error ? e.message : "导入失败");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function exportCsv() {
+    setNote("");
+    try {
+      await download("/admin/tokendance/codes.csv", "观猹兑换码.csv");
+      setNote("已下载 CSV");
+    } catch (e) {
+      setNote(e instanceof Error ? e.message : "导出失败");
+    }
+  }
+
+  const stats = list.data?.stats;
+  return (
+    <Sect>
+      <p className={styles.hint}>
+        参赛者在「我的」页自助领取 ¥58，我们服务端代兑。重复导入同一枚码不会覆盖已用状态，
+        所以可以放心把整批再导一遍。
+      </p>
+      {stats && (
+        <p className={styles.hint}>
+          未发放 {stats.unused ?? 0}　已领取未到账 {stats.claimed ?? 0}　已到账{" "}
+          {stats.redeemed ?? 0}　码无效 {stats.invalid ?? 0}　待确认 {stats.pending ?? 0}
+        </p>
+      )}
+
+      <div className={styles.row}>
+        <input
+          type="text"
+          placeholder="批次名（如 2026-vibe-58）"
+          value={batch}
+          onChange={(e) => setBatch(e.target.value)}
+        />
+        <input
+          type="number"
+          min={1}
+          value={face}
+          onChange={(e) => setFace(Number(e.target.value) || 58)}
+          style={{ width: 100 }}
+          aria-label="面额（元）"
+        />
+        <span className={styles.note}>元 / 枚</span>
+      </div>
+      <textarea
+        placeholder={"一行一枚，可带面额与批次：\nCODE1\nCODE2,58,batch-a"}
+        value={text}
+        onChange={(e) => setText(e.target.value)}
+        rows={5}
+        style={{ width: "100%" }}
+      />
+      <div className={styles.row}>
+        <button className="btn" disabled={busy || !text.trim()} onClick={() => void importCodes()}>
+          {busy ? "导入中…" : "导入码池"}
+        </button>
+        <button className="btn alt" onClick={() => void exportCsv()}>
+          导出 CSV
+        </button>
+        <select value={status} onChange={(e) => setStatus(e.target.value)}>
+          <option value="">全部状态</option>
+          {Object.entries(CODE_STATUS).map(([value, label]) => (
+            <option key={value} value={value}>
+              {label}
+            </option>
+          ))}
+        </select>
+      </div>
+      {note && <p className={styles.note}>{note}</p>}
+      {list.error && <p className={styles.note}>{list.error}</p>}
+      {!list.data && <p className={styles.hint}>加载中…</p>}
+      {list.data && !list.data.items.length && <p className={styles.hint}>码池还是空的。</p>}
+      {!!list.data?.items.length && (
+        <table className={styles.table}>
+          <thead>
+            <tr>
+              <th>兑换码</th>
+              <th>面额</th>
+              <th>批次</th>
+              <th>状态</th>
+              <th>领取账号</th>
+              <th>到账</th>
+              <th>入库</th>
+              <th>领取时间</th>
+              <th>到账时间</th>
+            </tr>
+          </thead>
+          <tbody>
+            {list.data.items.map((row) => (
+              <tr key={row.code}>
+                <td>{row.code}</td>
+                <td>¥{row.faceValue}</td>
+                <td>{row.batch}</td>
+                <td>{CODE_STATUS[row.status] ?? row.status}</td>
+                <td>{row.accountId ?? "—"}</td>
+                <td>{row.credits == null ? "—" : `¥${row.credits.toFixed(2)}`}</td>
+                <td>{row.createdAt}</td>
+                <td>{row.claimedAt ?? "—"}</td>
+                <td>{row.redeemedAt ?? "—"}</td>
               </tr>
             ))}
           </tbody>

@@ -1,5 +1,5 @@
 import createClient from "openapi-fetch";
-import type { paths, operations } from "./schema";
+import type { components, paths, operations } from "./schema";
 import { signIn } from "../components/auth";
 import { newId } from "./ids";
 
@@ -180,6 +180,28 @@ export const api = {
   myWorks: () =>
     browserDemo ? Promise.resolve(browserDemo.myWorks()) : unwrap(
       client.GET(`${base}/me/works`, { params: { path } }),
+    ),
+  // ---- 观猹（TokenDance）：绑定自己的 Key，看自己的 token 与领取 ¥58 ----
+  // 演示分支的返回形状与真实接口不同（models 会被推断成 never[]），这里显式收敛类型
+  tokendanceStatus: (): Promise<components["schemas"]["TokendanceStatus"]> =>
+    browserDemo ? Promise.resolve(browserDemo.tokendanceStatus() as components["schemas"]["TokendanceStatus"]) : unwrap(
+      client.GET(`${base}/tokendance/status`, { params: { path } }),
+    ),
+  tokendanceAuthorize: (mode: "auto" | "callback" | "headless" = "auto"): Promise<components["schemas"]["TokendanceAuthOut"]> =>
+    browserDemo ? Promise.resolve(browserDemo.tokendanceAuthorize()) : unwrap(
+      client.POST(`${base}/tokendance/authorize`, { params: { path, query: { mode } } }),
+    ),
+  tokendanceClaim: (): Promise<components["schemas"]["TokendanceClaimResult"]> =>
+    browserDemo ? Promise.resolve(browserDemo.tokendanceClaim()) : unwrap(
+      client.POST(`${base}/tokendance/claim`, { params: { path } }),
+    ),
+  tokendanceBind: (body: { code: string; state?: string }): Promise<components["schemas"]["TokendanceKeyView"]> =>
+    browserDemo ? Promise.resolve(browserDemo.tokendanceBind(body) as components["schemas"]["TokendanceKeyView"]) : unwrap(
+      client.POST(`${base}/tokendance/bind`, { params: { path }, body }),
+    ),
+  tokendanceUnbind: (): Promise<components["schemas"]["TokendanceKeyView"]> =>
+    browserDemo ? Promise.resolve(browserDemo.tokendanceUnbind() as components["schemas"]["TokendanceKeyView"]) : unwrap(
+      client.DELETE(`${base}/tokendance/key`, { params: { path } }),
     ),
   editWork: (workId: string, body: { title?: string; description?: string; category?: string }) =>
     browserDemo ? Promise.resolve(browserDemo.editWork(workId, body)) : unwrap(
