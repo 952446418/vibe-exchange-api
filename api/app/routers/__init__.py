@@ -4,6 +4,7 @@ from fastapi import APIRouter
 
 from app.routers import (
     admin,
+    admin_tokendance,
     auth,
     market,
     reviews,
@@ -25,5 +26,6 @@ all_routers: list[APIRouter] = [
     rulespage.router,
     tokendance.router,
     admin.router,
+    admin_tokendance.router,
     uploads.router,
 ]

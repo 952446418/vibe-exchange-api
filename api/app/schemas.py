@@ -1077,3 +1077,21 @@ class TokendanceUserPage(BaseModel):
     total: int
     refreshedAt: str | None = None
     usageNote: str
+
+
+class TokendanceRefreshIn(BaseModel):
+    """刷新用量快照。`accountId` 留空则批量刷前 `limit` 个已绑定用户。
+
+    官方限流是「同一用户 1 秒 1 次」，所以批量刷新必须串行、有上限；
+    同步接口里最多 50 个，再多就分几次点。
+    """
+
+    accountId: str | None = Field(default=None, max_length=64)
+    limit: int = Field(default=20, ge=1, le=50)
+
+
+class TokendanceRefreshResult(BaseModel):
+    refreshed: int
+    failed: int
+    skipped: int
+    refreshedAt: str

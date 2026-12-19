@@ -175,6 +175,12 @@ def _bind(account_id: str, code: str, verifier: str) -> TokendanceKeyRecord:
     )
     # 同一观猹账号被别人绑走过 → store 抛 409，这里不吞
     store.put_tokendance_key(record)
+    # 顺手把用量快照拉一份：绑定后个人中心/后台立刻有数，不用等第一次定时刷新。
+    # 拉失败不影响绑定本身（余额已经有了），下次打开页面还会再试。
+    try:
+        _refresh_usage(account_id, key, force=True)
+    except ApiError:
+        pass
     _audit(
         "tokendance.bind",
         account_id,
