@@ -2360,6 +2360,13 @@ type TdCodeRow = {
 };
 type TdCodesData = { stats: Record<string, number>; items: TdCodeRow[] };
 type TdImport = { added: number; duplicate: number; received: number; stats: Record<string, number> };
+type TdClaimBatch = {
+  claimed: number;
+  failed: number;
+  skipped: number;
+  noCode: number;
+  finishedAt: string;
+};
 
 const CODE_STATUS: Record<string, string> = {
   unused: "未发放",
@@ -2402,6 +2409,25 @@ function TokendanceCodes() {
     }
   }
 
+  async function claimBatch() {
+    setBusy(true);
+    setNote("");
+    try {
+      const result = await call<TdClaimBatch>("/admin/tokendance/claim/batch", {
+        method: "POST",
+        body: JSON.stringify({}),
+      });
+      setNote(
+        `代兑完成：成功 ${result.claimed}，失败 ${result.failed}，跳过 ${result.skipped}，无码 ${result.noCode}`,
+      );
+      list.reload();
+    } catch (e) {
+      setNote(e instanceof Error ? e.message : "批量代兑失败");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function exportCsv() {
     setNote("");
     try {
@@ -2416,7 +2442,7 @@ function TokendanceCodes() {
   return (
     <Sect>
       <p className={styles.hint}>
-        参赛者在「我的」页自助领取 ¥58，我们服务端代兑。重复导入同一枚码不会覆盖已用状态，
+        参赛者在「我的」页自助领取 ¥58，我们服务端代兑；或由运营在此批量代兑。重复导入同一枚码不会覆盖已用状态，
         所以可以放心把整批再导一遍。
       </p>
       {stats && (
@@ -2456,6 +2482,9 @@ function TokendanceCodes() {
         </button>
         <button className="btn alt" onClick={() => void exportCsv()}>
           导出 CSV
+        </button>
+        <button className="btn" onClick={() => void claimBatch()} disabled={busy}>
+          {busy ? "代兑中…" : "批量代兑 ¥58"}
         </button>
         <select value={status} onChange={(e) => setStatus(e.target.value)}>
           <option value="">全部状态</option>
