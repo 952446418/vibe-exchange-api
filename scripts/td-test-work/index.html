@@ -116,6 +116,9 @@
   };
 
   var keyInput = document.getElementById("keyInput");
+  // 活动站「打开演示地址」把玩家 Key 放在 hash 里带过来：自动填入但不自动发送
+  var hashKey = location.hash.match(/td_key=([^&]+)/);
+  if (hashKey) keyInput.value = decodeURIComponent(hashKey[1]);
   var appUrlInput = document.getElementById("appUrlInput");
   var sendBtn = document.getElementById("sendBtn");
   var result = document.getElementById("result");

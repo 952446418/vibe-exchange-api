@@ -1211,3 +1211,25 @@ class TokendanceCheckOut(BaseModel):
     workId: str
     ok: bool
     items: list[TokendanceCheckItem]
+
+
+class WorkTokenStat(BaseModel):
+    """观猹赛道作品维度的一行统计：跨账号按 App URL 聚合。"""
+
+    appUrl: str
+    workId: str | None = None  # 能按 app_url 匹配到作品才填，否则 None
+    title: str | None = None
+    number: str | None = None
+    players: int  # 不同账号数（一人一 Key → 即人数）
+    totalTokens: int  # 该 app_url 下所有账号 tokens 之和
+    totalCalls: int
+    # 全量玩家明细，按 tokens 降序；后端不截断，前端自己决定取前几名
+    playerTokens: list[dict[str, object]]
+
+
+class WorkTokenRanking(BaseModel):
+    """公开的作品 token 榜：按 totalTokens 降序。"""
+
+    window: str  # USAGE_WINDOW，如 "7d"
+    asOf: str
+    items: list[WorkTokenStat]

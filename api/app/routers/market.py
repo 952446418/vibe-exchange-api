@@ -19,6 +19,8 @@ from app.schemas import (
     RankedRow,
     Rankings,
     RankingReview,
+    WorkTokenRanking,
+    WorkTokenStat,
 )
 from app.store import categories, review_row, store
 
@@ -150,3 +152,77 @@ def get_rankings(board: BoardName = "main") -> Envelope[Rankings]:
 
     data = cache.get_or_build(f"rankings:{board}", build)
     return Envelope(data=data.model_copy(update={"asOf": iso(current)}))
+
+
+@router.get(
+    "/tokendance/works/ranking",
+    response_model=Envelope[WorkTokenRanking],
+    summary="观猹赛道作品 token 榜（跨账号按 App URL 聚合）",
+)
+def get_tokendance_work_ranking() -> Envelope[WorkTokenRanking]:
+    """公开只读：从各账号近 7 天用量快照里，聚合赛道 App URL 的 token/calls/人数。
+
+    不拉观猹外网、不解密钥、不写库；只用已落库的 usage 快照与作品登记信息。
+    """
+    # 局部导入避开与 tokendance 路由的循环依赖；常量/标记口径与那边保持一致。
+    from app.routers.tokendance import USAGE_WINDOW
+
+    current = now()
+    accounts = store.account_map()
+    keys = store.list_tokendance_keys(limit=1000)
+
+    # app_url -> 聚合桶：人数按 accountId 去重，top 玩家按该 url 下 tokens 排序
+    agg: dict[str, dict[str, object]] = {}
+    for key_record in keys:
+        if key_record.status != "active":
+            continue
+        usage = store.tokendance_usage(key_record.accountId, USAGE_WINDOW)
+        if usage is None:
+            continue
+        for app_url, bucket in usage.appUrls.items():
+            if not bucket.get("isTrack", False):
+                continue
+            row = agg.setdefault(
+                str(app_url),
+                {"players": set(), "totalTokens": 0, "totalCalls": 0, "by_account": {}},
+            )
+            players: set[str] = row["players"]  # type: ignore[assignment]
+            players.add(key_record.accountId)
+            row["totalTokens"] += int(bucket.get("tokens", 0) or 0)  # type: ignore[operator]
+            row["totalCalls"] += int(bucket.get("calls", 0) or 0)  # type: ignore[operator]
+            by_account: dict[str, int] = row["by_account"]  # type: ignore[assignment]
+            by_account[key_record.accountId] = by_account.get(key_record.accountId, 0) + int(
+                bucket.get("tokens", 0) or 0
+            )
+
+    works_by_url = {work.appUrl.strip(): work for work in store.list_works() if work.appUrl}
+    items: list[WorkTokenStat] = []
+    for app_url, row in agg.items():
+        by_account: dict[str, int] = row["by_account"]  # type: ignore[assignment]
+        # 全量返回，不截断；前端按需要 slice 取前几名
+        all_players = sorted(by_account.items(), key=lambda kv: (-kv[1], kv[0]))
+        player_tokens = []
+        for account_id, tokens in all_players:
+            account = accounts.get(account_id)
+            player_tokens.append(
+                {
+                    "accountId": account_id,
+                    "nickname": account.nickname if account else "",
+                    "tokens": tokens,
+                }
+            )
+        work = works_by_url.get(app_url.strip())
+        items.append(
+            WorkTokenStat(
+                appUrl=app_url,
+                workId=work.workId if work else None,
+                title=work.title if work else None,
+                number=work.number if work else None,
+                players=len(row["players"]),  # type: ignore[arg-type]
+                totalTokens=row["totalTokens"],  # type: ignore[arg-type]
+                totalCalls=row["totalCalls"],  # type: ignore[arg-type]
+                playerTokens=player_tokens,
+            )
+        )
+    items.sort(key=lambda item: (-item.totalTokens, item.appUrl))
+    return Envelope(data=WorkTokenRanking(window=USAGE_WINDOW, asOf=iso(current), items=items))

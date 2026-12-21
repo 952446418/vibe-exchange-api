@@ -161,7 +161,32 @@ export function WorkDialog({ workId }: { workId: string }) {
           {self ? (
             <span>这是你自己的作品，不用自己玩；作品页地址已在后台登记。</span>
           ) : (
-            <a href={w.demoUrl} target="_blank" rel="noreferrer">
+            <a
+              href={w.demoUrl}
+              target="_blank"
+              rel="noreferrer"
+              onClick={(e) => {
+                // 观猹赛道：异步拿本人明文 Key 拼进 hash 再打开；普通作品走原生链接
+                if (!w.tokendanceTrack) return;
+                e.preventDefault();
+                void api
+                  .tokendanceStatus()
+                  .then((status) => {
+                    const key = status.keyPlain;
+                    const url = key
+                      ? w.demoUrl +
+                        (w.demoUrl.includes("#") ? "&" : "#") +
+                        "td_key=" +
+                        encodeURIComponent(key)
+                      : w.demoUrl;
+                    window.open(url, "_blank", "noopener,noreferrer");
+                  })
+                  .catch(() => {
+                    // 未绑定/未登录/接口失败：不阻塞玩家，原样打开；不打印 Key
+                    window.open(w.demoUrl, "_blank", "noopener,noreferrer");
+                  });
+              }}
+            >
               {w.demoUrl.startsWith("/api/")
                 ? "▶ 打开演示视频"
                 : "打开演示地址 ↗"}
