@@ -251,6 +251,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/events/{eventId}/tokendance/works/ranking": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 观猹赛道作品 token 榜（跨账号按 App URL 聚合）
+         * @description 公开只读：从各账号近 7 天用量快照里，聚合**已上架**赛道作品 App URL 的 token/calls/人数。
+         *
+         *     不拉观猹外网、不解密钥、不写库；只用已落库的 usage 快照与作品登记信息。
+         */
+        get: operations["get_get_tokendance_work_ranking"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/events/{eventId}/works": {
         parameters: {
             query?: never;
@@ -2568,6 +2590,12 @@ export interface components {
             /** Requestid */
             requestId?: string;
         };
+        /** Envelope[WorkTokenRanking] */
+        Envelope_WorkTokenRanking_: {
+            data: components["schemas"]["WorkTokenRanking"];
+            /** Requestid */
+            requestId?: string;
+        };
         /** Envelope[Work] */
         Envelope_Work_: {
             data: components["schemas"]["Work"];
@@ -4448,6 +4476,53 @@ export interface components {
             /** Haltedreason */
             haltedReason?: string | null;
         };
+        /**
+         * WorkTokenPlayer
+         * @description 榜上的一个玩家：只露昵称与 token 数，不露 accountId。
+         */
+        WorkTokenPlayer: {
+            /**
+             * Nickname
+             * @default
+             */
+            nickname: string;
+            /** Tokens */
+            tokens: number;
+        };
+        /**
+         * WorkTokenRanking
+         * @description 公开的作品 token 榜：按 totalTokens 降序。
+         */
+        WorkTokenRanking: {
+            /** Window */
+            window: string;
+            /** Asof */
+            asOf: string;
+            /** Items */
+            items: components["schemas"]["WorkTokenStat"][];
+        };
+        /**
+         * WorkTokenStat
+         * @description 观猹赛道作品维度的一行统计：跨账号按 App URL 聚合。
+         */
+        WorkTokenStat: {
+            /** Appurl */
+            appUrl: string;
+            /** Workid */
+            workId?: string | null;
+            /** Title */
+            title?: string | null;
+            /** Number */
+            number?: string | null;
+            /** Players */
+            players: number;
+            /** Totaltokens */
+            totalTokens: number;
+            /** Totalcalls */
+            totalCalls: number;
+            /** Playertokens */
+            playerTokens: components["schemas"]["WorkTokenPlayer"][];
+        };
     };
     responses: never;
     parameters: never;
@@ -5589,6 +5664,95 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Envelope_Rankings_"];
+                };
+            };
+            /** @description 参数或业务规则不通过 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 未登录或登录态失效 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 无权限 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 资源不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 状态冲突（重复投票、锁仓、已收盘等） */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 参数结构不合法（已统一包装，不使用默认 422） */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 操作过于频繁，按 Retry-After 退避 */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    get_get_tokendance_work_ranking: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Device-Id"?: string | null;
+                "X-Invite-Code"?: string | null;
+            };
+            path: {
+                /** @description 活动 id，vibe-2026 */
+                eventId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Envelope_WorkTokenRanking_"];
                 };
             };
             /** @description 参数或业务规则不通过 */

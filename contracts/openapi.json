@@ -1809,6 +1809,143 @@
         }
       }
     },
+    "/api/v1/events/{eventId}/tokendance/works/ranking": {
+      "get": {
+        "tags": [
+          "行情"
+        ],
+        "summary": "观猹赛道作品 token 榜（跨账号按 App URL 聚合）",
+        "description": "公开只读：从各账号近 7 天用量快照里，聚合**已上架**赛道作品 App URL 的 token/calls/人数。\n\n不拉观猹外网、不解密钥、不写库；只用已落库的 usage 快照与作品登记信息。",
+        "operationId": "get_get_tokendance_work_ranking",
+        "parameters": [
+          {
+            "name": "eventId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": "活动 id，vibe-2026",
+              "title": "Eventid"
+            },
+            "description": "活动 id，vibe-2026"
+          },
+          {
+            "name": "X-Device-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Device-Id"
+            }
+          },
+          {
+            "name": "X-Invite-Code",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Invite-Code"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope_WorkTokenRanking_"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "参数或业务规则不通过",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未登录或登录态失效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "无权限",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "资源不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "状态冲突（重复投票、锁仓、已收盘等）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "参数结构不合法（已统一包装，不使用默认 422）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "操作过于频繁，按 Retry-After 退避",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/events/{eventId}/works": {
       "get": {
         "tags": [
@@ -17192,6 +17329,22 @@
         ],
         "title": "Envelope[WorkStatusResult]"
       },
+      "Envelope_WorkTokenRanking_": {
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/WorkTokenRanking"
+          },
+          "requestId": {
+            "type": "string",
+            "title": "Requestid"
+          }
+        },
+        "type": "object",
+        "required": [
+          "data"
+        ],
+        "title": "Envelope[WorkTokenRanking]"
+      },
       "Envelope_Work_": {
         "properties": {
           "data": {
@@ -21624,6 +21777,122 @@
           "status"
         ],
         "title": "WorkStatusResult"
+      },
+      "WorkTokenPlayer": {
+        "properties": {
+          "nickname": {
+            "type": "string",
+            "title": "Nickname",
+            "default": ""
+          },
+          "tokens": {
+            "type": "integer",
+            "title": "Tokens"
+          }
+        },
+        "type": "object",
+        "required": [
+          "tokens"
+        ],
+        "title": "WorkTokenPlayer",
+        "description": "榜上的一个玩家：只露昵称与 token 数，不露 accountId。"
+      },
+      "WorkTokenRanking": {
+        "properties": {
+          "window": {
+            "type": "string",
+            "title": "Window"
+          },
+          "asOf": {
+            "type": "string",
+            "title": "Asof"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/WorkTokenStat"
+            },
+            "type": "array",
+            "title": "Items"
+          }
+        },
+        "type": "object",
+        "required": [
+          "window",
+          "asOf",
+          "items"
+        ],
+        "title": "WorkTokenRanking",
+        "description": "公开的作品 token 榜：按 totalTokens 降序。"
+      },
+      "WorkTokenStat": {
+        "properties": {
+          "appUrl": {
+            "type": "string",
+            "title": "Appurl"
+          },
+          "workId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Workid"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "number": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Number"
+          },
+          "players": {
+            "type": "integer",
+            "title": "Players"
+          },
+          "totalTokens": {
+            "type": "integer",
+            "title": "Totaltokens"
+          },
+          "totalCalls": {
+            "type": "integer",
+            "title": "Totalcalls"
+          },
+          "playerTokens": {
+            "items": {
+              "$ref": "#/components/schemas/WorkTokenPlayer"
+            },
+            "type": "array",
+            "title": "Playertokens"
+          }
+        },
+        "type": "object",
+        "required": [
+          "appUrl",
+          "players",
+          "totalTokens",
+          "totalCalls",
+          "playerTokens"
+        ],
+        "title": "WorkTokenStat",
+        "description": "观猹赛道作品维度的一行统计：跨账号按 App URL 聚合。"
       }
     },
     "securitySchemes": {

@@ -1211,3 +1211,32 @@ class TokendanceCheckOut(BaseModel):
     workId: str
     ok: bool
     items: list[TokendanceCheckItem]
+
+
+class WorkTokenPlayer(BaseModel):
+    """榜上的一个玩家：只露昵称与 token 数，不露 accountId。"""
+
+    nickname: str = ""
+    tokens: int
+
+
+class WorkTokenStat(BaseModel):
+    """观猹赛道作品维度的一行统计：跨账号按 App URL 聚合。"""
+
+    appUrl: str
+    workId: str | None = None  # 能按 app_url 匹配到作品才填，否则 None
+    title: str | None = None
+    number: str | None = None
+    players: int  # 不同账号数（一人一 Key → 即人数）
+    totalTokens: int  # 该 app_url 下所有账号 tokens 之和
+    totalCalls: int
+    # 玩家明细按 tokens 降序，后端截断为 Top 10；公开榜不暴露 accountId
+    playerTokens: list[WorkTokenPlayer]
+
+
+class WorkTokenRanking(BaseModel):
+    """公开的作品 token 榜：按 totalTokens 降序。"""
+
+    window: str  # USAGE_WINDOW，如 "7d"
+    asOf: str
+    items: list[WorkTokenStat]

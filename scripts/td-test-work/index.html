@@ -116,6 +116,9 @@
   };
 
   var keyInput = document.getElementById("keyInput");
+  // 活动站「打开演示地址」把玩家 Key 放在 hash 里带过来：自动填入但不自动发送
+  var hashKey = location.hash.match(/td_key=([^&]+)/);
+  if (hashKey) keyInput.value = decodeURIComponent(hashKey[1]);
   var appUrlInput = document.getElementById("appUrlInput");
   var sendBtn = document.getElementById("sendBtn");
   var result = document.getElementById("result");
@@ -168,10 +171,15 @@
       });
     }).then(function (r) {
       if (!r.resp.ok) {
+        // 失败时把网关的具体原因亮出来（状态码 + error.message），别只给笼统提示
+        var detail = "";
+        var body = r.data || {};
+        if (body && body.error && body.error.message) detail = body.error.message;
+        else if (body && body.message) detail = body.message;
         var msg = (r.action && RECOVERY_MESSAGES[r.action]) ||
-          "请求失败，请检查 Key 是否有效、App URL 是否与登记值一致后重试。";
+          "请求失败（HTTP " + r.resp.status + "）" + (detail ? "：" + detail : "，请检查 Key 是否有效、App URL 是否与登记值一致后重试。");
         showStatus(msg, false);
-        outputEl.textContent = "";
+        outputEl.textContent = detail ? ("HTTP " + r.resp.status + " · " + JSON.stringify(body).slice(0, 300)) : "";
         return;
       }
       var data = r.data || {};
