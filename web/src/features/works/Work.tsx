@@ -166,9 +166,10 @@ export function WorkDialog({ workId }: { workId: string }) {
               target="_blank"
               rel="noreferrer"
               onClick={(e) => {
-                // 观猹赛道：异步拿本人明文 Key 拼进 hash 再打开；普通作品走原生链接
+                // 观猹赛道：先同步开窗口占位（iOS Safari 会拦异步 window.open），再异步拿本人明文 Key 拼进 hash 重定向；普通作品走原生链接
                 if (!w.tokendanceTrack) return;
                 e.preventDefault();
+                const win = window.open(w.demoUrl, "_blank", "noopener,noreferrer");
                 void api
                   .tokendanceStatus()
                   .then((status) => {
@@ -179,11 +180,12 @@ export function WorkDialog({ workId }: { workId: string }) {
                         "td_key=" +
                         encodeURIComponent(key)
                       : w.demoUrl;
-                    window.open(url, "_blank", "noopener,noreferrer");
+                    if (win) win.location.replace(url);
+                    else window.open(url, "_blank", "noopener,noreferrer");
                   })
                   .catch(() => {
-                    // 未绑定/未登录/接口失败：不阻塞玩家，原样打开；不打印 Key
-                    window.open(w.demoUrl, "_blank", "noopener,noreferrer");
+                    // 未绑定/未登录/接口失败：不阻塞玩家，占位窗口已按原地址打开；不打印 Key
+                    if (win) win.location.replace(w.demoUrl);
                   });
               }}
             >

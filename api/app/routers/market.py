@@ -19,9 +19,12 @@ from app.schemas import (
     RankedRow,
     Rankings,
     RankingReview,
+    WorkTokenPlayer,
     WorkTokenRanking,
     WorkTokenStat,
 )
+from app.security.context import CtxDep
+from app.security.ratelimit import limiter
 from app.store import categories, review_row, store
 
 router = APIRouter(
@@ -159,17 +162,38 @@ def get_rankings(board: BoardName = "main") -> Envelope[Rankings]:
     response_model=Envelope[WorkTokenRanking],
     summary="观猹赛道作品 token 榜（跨账号按 App URL 聚合）",
 )
-def get_tokendance_work_ranking() -> Envelope[WorkTokenRanking]:
-    """公开只读：从各账号近 7 天用量快照里，聚合赛道 App URL 的 token/calls/人数。
+def get_tokendance_work_ranking(ctx: CtxDep) -> Envelope[WorkTokenRanking]:
+    """公开只读：从各账号近 7 天用量快照里，聚合**已上架**赛道作品 App URL 的 token/calls/人数。
 
     不拉观猹外网、不解密钥、不写库；只用已落库的 usage 快照与作品登记信息。
     """
+    # 公开接口谁都能刷，与 /me 一样走 "read" 桶
+    limiter.hit("read", account_id=None, ip_hash=ctx.ipHash)
+
+    current = now()
+
+    def build() -> WorkTokenRanking:
+        return _work_token_ranking()
+
+    # 与 /rankings 同级 60 秒缓存；写操作 bump() 后自然失效
+    data = cache.get_or_build("tokendance_work_ranking", build)
+    return Envelope(data=data.model_copy(update={"asOf": iso(current)}))
+
+
+def _work_token_ranking() -> WorkTokenRanking:
     # 局部导入避开与 tokendance 路由的循环依赖；常量/标记口径与那边保持一致。
     from app.routers.tokendance import USAGE_WINDOW
 
-    current = now()
     accounts = store.account_map()
     keys = store.list_tokendance_keys(limit=1000)
+
+    # 榜只统计**当前已上架**的赛道作品：不信任快照里的 isTrack（停牌/驳回后快照还在）。
+    # 个人中心仍按快照 isTrack 口径展示，那边不动。
+    listed_track_urls = {
+        work.appUrl.strip()
+        for work in store.list_works()
+        if work.tokendanceTrack and work.status == "listed" and work.appUrl
+    }
 
     # app_url -> 聚合桶：人数按 accountId 去重，top 玩家按该 url 下 tokens 排序
     agg: dict[str, dict[str, object]] = {}
@@ -180,10 +204,11 @@ def get_tokendance_work_ranking() -> Envelope[WorkTokenRanking]:
         if usage is None:
             continue
         for app_url, bucket in usage.appUrls.items():
-            if not bucket.get("isTrack", False):
+            url = str(app_url).strip()
+            if url not in listed_track_urls:
                 continue
             row = agg.setdefault(
-                str(app_url),
+                url,
                 {"players": set(), "totalTokens": 0, "totalCalls": 0, "by_account": {}},
             )
             players: set[str] = row["players"]  # type: ignore[assignment]
@@ -199,19 +224,16 @@ def get_tokendance_work_ranking() -> Envelope[WorkTokenRanking]:
     items: list[WorkTokenStat] = []
     for app_url, row in agg.items():
         by_account: dict[str, int] = row["by_account"]  # type: ignore[assignment]
-        # 全量返回，不截断；前端按需要 slice 取前几名
-        all_players = sorted(by_account.items(), key=lambda kv: (-kv[1], kv[0]))
-        player_tokens = []
-        for account_id, tokens in all_players:
-            account = accounts.get(account_id)
-            player_tokens.append(
-                {
-                    "accountId": account_id,
-                    "nickname": account.nickname if account else "",
-                    "tokens": tokens,
-                }
+        # 后端截断为 Top 10，只露昵称不露 accountId
+        top_players = sorted(by_account.items(), key=lambda kv: (-kv[1], kv[0]))[:10]
+        player_tokens = [
+            WorkTokenPlayer(
+                nickname=accounts[account_id].nickname if account_id in accounts else "",
+                tokens=tokens,
             )
-        work = works_by_url.get(app_url.strip())
+            for account_id, tokens in top_players
+        ]
+        work = works_by_url.get(app_url)
         items.append(
             WorkTokenStat(
                 appUrl=app_url,
@@ -225,4 +247,4 @@ def get_tokendance_work_ranking() -> Envelope[WorkTokenRanking]:
             )
         )
     items.sort(key=lambda item: (-item.totalTokens, item.appUrl))
-    return Envelope(data=WorkTokenRanking(window=USAGE_WINDOW, asOf=iso(current), items=items))
+    return WorkTokenRanking(window=USAGE_WINDOW, asOf=iso(now()), items=items)

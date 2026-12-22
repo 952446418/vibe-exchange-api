@@ -260,7 +260,7 @@ export interface paths {
         };
         /**
          * 观猹赛道作品 token 榜（跨账号按 App URL 聚合）
-         * @description 公开只读：从各账号近 7 天用量快照里，聚合赛道 App URL 的 token/calls/人数。
+         * @description 公开只读：从各账号近 7 天用量快照里，聚合**已上架**赛道作品 App URL 的 token/calls/人数。
          *
          *     不拉观猹外网、不解密钥、不写库；只用已落库的 usage 快照与作品登记信息。
          */
@@ -4477,6 +4477,19 @@ export interface components {
             haltedReason?: string | null;
         };
         /**
+         * WorkTokenPlayer
+         * @description 榜上的一个玩家：只露昵称与 token 数，不露 accountId。
+         */
+        WorkTokenPlayer: {
+            /**
+             * Nickname
+             * @default
+             */
+            nickname: string;
+            /** Tokens */
+            tokens: number;
+        };
+        /**
          * WorkTokenRanking
          * @description 公开的作品 token 榜：按 totalTokens 降序。
          */
@@ -4508,9 +4521,7 @@ export interface components {
             /** Totalcalls */
             totalCalls: number;
             /** Playertokens */
-            playerTokens: {
-                [key: string]: unknown;
-            }[];
+            playerTokens: components["schemas"]["WorkTokenPlayer"][];
         };
     };
     responses: never;
@@ -5723,7 +5734,10 @@ export interface operations {
     get_get_tokendance_work_ranking: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                "X-Device-Id"?: string | null;
+                "X-Invite-Code"?: string | null;
+            };
             path: {
                 /** @description 活动 id，vibe-2026 */
                 eventId: string;

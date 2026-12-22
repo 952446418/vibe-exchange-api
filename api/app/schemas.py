@@ -1213,6 +1213,13 @@ class TokendanceCheckOut(BaseModel):
     items: list[TokendanceCheckItem]
 
 
+class WorkTokenPlayer(BaseModel):
+    """榜上的一个玩家：只露昵称与 token 数，不露 accountId。"""
+
+    nickname: str = ""
+    tokens: int
+
+
 class WorkTokenStat(BaseModel):
     """观猹赛道作品维度的一行统计：跨账号按 App URL 聚合。"""
 
@@ -1223,8 +1230,8 @@ class WorkTokenStat(BaseModel):
     players: int  # 不同账号数（一人一 Key → 即人数）
     totalTokens: int  # 该 app_url 下所有账号 tokens 之和
     totalCalls: int
-    # 全量玩家明细，按 tokens 降序；后端不截断，前端自己决定取前几名
-    playerTokens: list[dict[str, object]]
+    # 玩家明细按 tokens 降序，后端截断为 Top 10；公开榜不暴露 accountId
+    playerTokens: list[WorkTokenPlayer]
 
 
 class WorkTokenRanking(BaseModel):

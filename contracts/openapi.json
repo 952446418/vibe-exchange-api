@@ -1815,7 +1815,7 @@
           "行情"
         ],
         "summary": "观猹赛道作品 token 榜（跨账号按 App URL 聚合）",
-        "description": "公开只读：从各账号近 7 天用量快照里，聚合赛道 App URL 的 token/calls/人数。\n\n不拉观猹外网、不解密钥、不写库；只用已落库的 usage 快照与作品登记信息。",
+        "description": "公开只读：从各账号近 7 天用量快照里，聚合**已上架**赛道作品 App URL 的 token/calls/人数。\n\n不拉观猹外网、不解密钥、不写库；只用已落库的 usage 快照与作品登记信息。",
         "operationId": "get_get_tokendance_work_ranking",
         "parameters": [
           {
@@ -1828,6 +1828,38 @@
               "title": "Eventid"
             },
             "description": "活动 id，vibe-2026"
+          },
+          {
+            "name": "X-Device-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Device-Id"
+            }
+          },
+          {
+            "name": "X-Invite-Code",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Invite-Code"
+            }
           }
         ],
         "responses": {
@@ -21746,6 +21778,25 @@
         ],
         "title": "WorkStatusResult"
       },
+      "WorkTokenPlayer": {
+        "properties": {
+          "nickname": {
+            "type": "string",
+            "title": "Nickname",
+            "default": ""
+          },
+          "tokens": {
+            "type": "integer",
+            "title": "Tokens"
+          }
+        },
+        "type": "object",
+        "required": [
+          "tokens"
+        ],
+        "title": "WorkTokenPlayer",
+        "description": "榜上的一个玩家：只露昵称与 token 数，不露 accountId。"
+      },
       "WorkTokenRanking": {
         "properties": {
           "window": {
@@ -21826,8 +21877,7 @@
           },
           "playerTokens": {
             "items": {
-              "additionalProperties": true,
-              "type": "object"
+              "$ref": "#/components/schemas/WorkTokenPlayer"
             },
             "type": "array",
             "title": "Playertokens"
